@@ -71,6 +71,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					AddParameterIfMissing(controller, settings.ParamAdvShrink, AnimatorControllerParameterType.Bool);
 					AddParameterIfMissing(controller, settings.ParamAdvBold, AnimatorControllerParameterType.Bool);
 					AddParameterIfMissing(controller, settings.ParamAdvSize, AnimatorControllerParameterType.Float);
+					if (settings.InstallKeyboard) AddParameterIfMissing(controller, settings.ParamKeyboardFollow, AnimatorControllerParameterType.Bool);
 				}
 				if (settings.InstallBoardControls) {
 					AddParameterIfMissing(controller, settings.ParamBoardMode, AnimatorControllerParameterType.Int);
@@ -164,6 +165,12 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					controller.AddLayer(CreateAdvancedBoolLayer(controller, settings, settings.ParamAdvShrink, advanced.shrinkOff, advanced.shrinkOn, true));
 					controller.AddLayer(CreateAdvancedBoolLayer(controller, settings, settings.ParamAdvBold, advanced.boldOff, advanced.boldOn, false));
 					controller.AddLayer(CreateAdvancedSizeLayer(controller, settings, advanced));
+					// After the keyboard layers on purpose: it overrides the world-freeze switch their clips set.
+					if (settings.InstallKeyboard) {
+						AnimationClip keyboardWorld, keyboardFollow;
+						KatKeyboardAnchor.GetClips(settings, out keyboardWorld, out keyboardFollow);
+						controller.AddLayer(CreateAdvancedBoolLayer(controller, settings, settings.ParamKeyboardFollow, keyboardWorld, keyboardFollow, false));
+					}
 				}
 				if (settings.InstallBoardControls) {
 					KatBoardClips board = avatarRoot != null ? KatBoard.BuildClips(avatarRoot, settings) : null;
@@ -179,6 +186,11 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			if (settings.UseWriteDefaultsOn) {
 				if (!KatWdOnPersistence.Install(controller, settings, animations)) {
 					Debug.LogError("KAT WD-On persistent-memory installation failed.");
+					return false;
+				}
+				// The main keyboard layer has "empty" states that only work with WD off; give them clips that hold the keyboard's own values.
+				if (settings.InstallKeyboard && !KatKeyboardWdOn.Apply(controller, settings, animations)) {
+					Debug.LogError("KAT WD-On keyboard installation failed.");
 					return false;
 				}
 				ForceWriteDefaultsOnForKatLayers(controller, settings);
@@ -314,6 +326,34 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 			foreach (ChildAnimatorStateMachine child in stateMachine.stateMachines) {
 				AuditStateMachine(child.stateMachine, path + " / " + child.stateMachine.name, fix, problems);
+			}
+		}
+
+		public static bool DetectWriteDefaultsOn(AnimatorController controller, KatSettings settings, out int wdOnCount, out int wdOffCount)
+		{
+			wdOnCount = 0;
+			wdOffCount = 0;
+			if (controller == null) return false;
+			foreach (AnimatorControllerLayer layer in controller.layers) {
+				if (layer == null) continue;
+				if (layer.name == KeyboardTextLayerName || layer.name.StartsWith("KAT_") || (settings != null && IsKatLayerName(layer.name, settings))) {
+					continue;
+				}
+				CountWriteDefaults(layer.stateMachine, ref wdOnCount, ref wdOffCount);
+			}
+			return wdOnCount > 0;
+		}
+
+		private static void CountWriteDefaults(AnimatorStateMachine stateMachine, ref int wdOnCount, ref int wdOffCount)
+		{
+			if (stateMachine == null) return;
+			foreach (ChildAnimatorState child in stateMachine.states) {
+				if (child.state == null) continue;
+				if (child.state.writeDefaultValues) wdOnCount++;
+				else wdOffCount++;
+			}
+			foreach (ChildAnimatorStateMachine child in stateMachine.stateMachines) {
+				CountWriteDefaults(child.stateMachine, ref wdOnCount, ref wdOffCount);
 			}
 		}
 

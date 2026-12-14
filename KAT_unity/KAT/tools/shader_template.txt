@@ -37,6 +37,13 @@ DATA LAYOUT (see kat_codec.py)
   Grow distance, amount, tail geometry and the extent-scan budget are exposed as material properties.
   ExtentScanSlots is a deliberate performance/accuracy tradeoff for shrink-to-fit box layout; glyph rendering still uses all slots.
 
+EMOJI-ONLY MAGNIFICATION (needs KAT_COLOR_GLYPHS and _ShrinkToFit)
+  When every visible glyph in the scanned slots is an emoji (blank slots and FOLLOW halves don't count), the slots are drawn as large as the
+  quad allows: the factor is the biggest one where the used columns and rows still fit the room inside the padding, so one or two emoji fill the
+  height and a longer message fills the width. Nothing is hardcoded: it follows _RowLength, _RowColumns and the quad's aspect. _EmojiScale is
+  only a cap on that factor (default 16 = fill; 1 = off). Padding, border and corner radius keep their size. Any non-emoji glyph in the text
+  turns it off for the whole message. The decision is per message in the vertex shader from the same scan as the box (budget: _ExtentScanSlots).
+
 BOX
   The vertex shader scans the animated slots once per vertex and finds the last non-blank column / row.
   The fragment shader then draws a backdrop + border box that hugs that area (top-left anchored by default), scales the
@@ -86,6 +93,7 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 		_Padding ("Box Padding (slot widths)", Range(0, 2)) = 0.5
 		_CornerRadius ("Corner Radius (slot widths)", Range(0, 2)) = 0.5
 		_Scale ("Text Scale", Range(0.2, 1)) = 1
+		_EmojiScale ("Emoji-only max magnification (1 = off; the default fills the box)", Range(1, 16)) = 16
 		_AnchorX ("Anchor X on the quad (0 = uv.x 0 end, 0.5 = centre, 1 = uv.x 1 end)", Range(0, 1)) = 0.5
 		_AnchorY ("Anchor Y (0 = top, 1 = bottom)", Range(0, 1)) = 0
 		[Toggle] _FaceViewer ("Face Viewer Billboard (animated by KAT_HeadAnchor)", Float) = 0
@@ -166,6 +174,7 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 			float _Padding;
 			float _CornerRadius;
 			float _Scale;
+			float _EmojiScale;
 			float _AnchorX;
 			float _AnchorY;
 			float _FaceViewer;
@@ -204,8 +213,9 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 				float2 uv : TEXCOORD0;
 				UNITY_FOG_COORDS(1)
 				float4 vertex : SV_POSITION;
-				// x = last used column, y = last used row (-1 when every slot is blank), z = quad width / height
-				nointerpolation float3 info : TEXCOORD2;
+				// x = last used column, y = last used row (-1 when every slot is blank), z = quad width / height,
+				// w = max slot magnification (1, or _EmojiScale when every visible glyph is an emoji)
+				nointerpolation float4 info : TEXCOORD2;
 				UNITY_VERTEX_INPUT_INSTANCE_ID   // UNITY_TRANSFER_INSTANCE_ID in vert() writes o.instanceID
 				UNITY_VERTEX_OUTPUT_STEREO
 			};
@@ -299,13 +309,25 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 #endif
 			}
 
-			float2 UsedExtent()
+			// Returns (last used column, last used row, slot magnification).
+			// The magnification is _EmojiScale when the scan saw at least one emoji and nothing else that is visible (FOLLOW halves and
+			// blank slots do not count as "something else"), otherwise 1. Without KAT_COLOR_GLYPHS it is always 1.
+			float3 UsedExtent()
 			{
-				uint rowLen = max((int)(_RowLength + 0.5), 1);
-				uint rowCount = max((int)(_RowColumns + 0.5), 1);
+				// Keep EVERYTHING here signed. A uint row length makes `s - r * rowLen` unsigned, and HLSL then compares
+				// max(lastCol, <uint>) as unsigned, so lastCol (-1 = 0xFFFFFFFF) never goes down to a real column: the extent scan
+				// reports "no text" and the box, border, shrink-to-fit and centring all switch off. The unsigned divide is explicit.
+				int rowLen = max((int)(_RowLength + 0.5), 1);
+				int rowCount = max((int)(_RowColumns + 0.5), 1);
+				uint rowLenU = (uint)rowLen;
 				int total = min(rowLen * rowCount, min((int)(_ExtentScanSlots + 0.5), 128));
 				int lastCol = -1;
 				int lastRow = -1;
+#ifdef KAT_COLOR_GLYPHS
+				uint colorStart = (uint)(_ColorPageStart + 0.5);
+				bool anyEmoji = false;
+				bool anyOther = false;
+#endif
 				[loop]
 				for (int s = 0; s < total; s++)
 				{
@@ -313,12 +335,22 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 					ReadSlot(s, pg, sy);
 					if (pg != 0u || sy != 0u)
 					{
-						int r = s / rowLen;
+						int r = (int)((uint)s / rowLenU);
 						lastRow = max(lastRow, r);
 						lastCol = max(lastCol, s - r * rowLen);
+#ifdef KAT_COLOR_GLYPHS
+						bool isEmoji = pg != 0u && pg >= colorStart;
+						bool neutral = pg == 0u && sy == 254u;   // the FOLLOW half of a wide glyph (a space is slot 0 of page 0: already skipped above)
+						anyEmoji = anyEmoji || isEmoji;
+						anyOther = anyOther || !(isEmoji || neutral);
+#endif
 					}
 				}
-				return float2((float)lastCol, (float)lastRow);
+				float mag = 1.0;
+#ifdef KAT_COLOR_GLYPHS
+				if (anyEmoji && !anyOther) mag = max(_EmojiScale, 1.0);
+#endif
+				return float3((float)lastCol, (float)lastRow, mag);
 			}
 
 			// Signed distance to triangle abc, negative inside (Inigo Quilez).
@@ -342,6 +374,7 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 				float2 grid;
 				float2 quadSize;
 				float2 cellSize;
+				float2 slotSize;   // cellSize times the emoji-only magnification: what one slot really occupies when drawn
 				float2 used;
 				float pad;
 				float2 boxSize;
@@ -356,8 +389,8 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 				float2 boxOrigin;
 			};
 
-			// info = (last used column, last used row, quad width / height). flipU mirrors the anchors (see header).
-			BoxLayout ComputeBoxLayout(float3 info, bool flipU)
+			// info = (last used column, last used row, quad width / height, max slot magnification). flipU mirrors the anchors (see header).
+			BoxLayout ComputeBoxLayout(float4 info, bool flipU)
 			{
 				BoxLayout L;
 				float aspect = max(info.z, 1e-3);
@@ -366,9 +399,18 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 				L.grid = float2(_RowLength, _RowColumns);
 				L.quadSize = float2(aspect, 1.0);
 				L.cellSize = L.quadSize / L.grid; // one slot
-				L.used = (_ShrinkToFit > 0.5 && hasText) ? (info.xy + 1.0) : L.grid; // columns, rows covered
+				// Emoji-only text is magnified until it fills the quad: the factor is whatever lets the used columns / rows fill the room left
+				// inside the padding, whichever of width or height runs out first (so a short message fills the height and a longer one the
+				// width). info.w carries the cap (_EmojiScale, 1 = no magnification) and is 1 unless the message is emoji-only. It needs the box
+				// to hug the text; with a fixed full-size box the whole grid has to stay inside the quad, so nothing is magnified. Padding,
+				// border and corner radius stay measured in unmagnified slot widths so the box styling looks the same either way.
+				bool shrink = _ShrinkToFit > 0.5 && hasText;
 				L.pad = boxOn ? _Padding * L.cellSize.x : 0.0;
-				L.boxSize = L.used * L.cellSize + 2.0 * L.pad;
+				L.used = shrink ? (info.xy + 1.0) : L.grid; // columns, rows covered
+				float2 room = max(L.quadSize - 2.0 * L.pad, L.cellSize);
+				float mag = shrink ? clamp(min(room.x / (L.used.x * L.cellSize.x), room.y / (L.used.y * L.cellSize.y)), 1.0, max(info.w, 1.0)) : 1.0;
+				L.slotSize = L.cellSize * mag;
+				L.boxSize = L.used * L.slotSize + 2.0 * L.pad;
 
 				// Speech bubble: the tail hangs under the box, so reserve its height inside the quad.
 				L.bubble = boxOn && hasText && _Tail > 0.01;
@@ -426,13 +468,13 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 				float3 axisX = unity_ObjectToWorld._11_21_31;
 				float3 axisY = unity_ObjectToWorld._12_22_32;
 				float aspect = length(axisX) / max(length(axisY), 1e-5);
-				float2 extent = UsedExtent();
+				float3 extent = UsedExtent();
 				if (_DebugFillEnabled > 0.5)
 				{
 					// Debug fill must not be suppressed by an empty/unknown character state.
-					extent = float2(max(_RowLength, 1.0) - 1.0, max(_RowColumns, 1.0) - 1.0);
+					extent = float3(max(_RowLength, 1.0) - 1.0, max(_RowColumns, 1.0) - 1.0, 1.0);
 				}
-				o.info = float3(extent, aspect);
+				o.info = float4(extent.xy, aspect, extent.z);
 
 				if (_GrowEnabled > 0.5)
 				{
@@ -521,7 +563,7 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 
 				float2 P = float2(i.uv.x * aspect, 1.0 - i.uv.y);
 				float2 Q = (P - L.boxOrigin) / L.s; // box space before scaling
-				float2 g = (Q - pad) / cellSize; // slot-grid coordinates
+				float2 g = (Q - pad) / L.slotSize; // slot-grid coordinates (slotSize = cellSize, times the emoji-only magnification)
 
 				float2 gdx = ddx(g);
 				float2 gdy = ddy(g);
@@ -599,6 +641,13 @@ Shader "Unlit/KF_VRChatAvatarTextShaderPaged"
 				uint colorStart = (uint)(_ColorPageStart + 0.5);
 				isColor = !blank && page != 0u && page >= colorStart;
 #endif
+
+				// A page the SDF array does not have must not be drawn: Unity clamps the slice index, so it would show the glyph with the same
+				// slot number from the LAST page instead (this is what an emoji looks like when its array or keyword did not make it onto the
+				// material). Leave such a slot blank, which is easy to spot and cannot be mistaken for a typo.
+				uint glyphW, glyphH, glyphPages;
+				_GlyphArray.GetDimensions(glyphW, glyphH, glyphPages);
+				if (!isColor && page >= glyphPages) blank = true;
 
 				// Blank slots sample the empty space glyph (cell 0 of page 0) so derivatives stay well defined
 				float3 uvw = float3(uvDown.x, 1.0 - uvDown.y, (float)page);

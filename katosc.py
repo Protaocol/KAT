@@ -519,9 +519,9 @@ class KatOsc:
         if self.detected_page_format is not None:
             text = f"page format {fmt} (detected from avatar)"
         elif self.declared_page_format is not None:
-            text = f"page format {fmt} (set manually, not verified)"
+            text = f"page format {fmt} (force set manually)"
         else:
-            text = f"page format {fmt} (from charset, not verified)"
+            text = f"page format {fmt} (grabbed from charset)"
         if fmt != self.charset.page_format:
             text += f"; charset is format {self.charset.page_format}"
         return text

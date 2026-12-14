@@ -117,6 +117,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					parameters.Add(Make(settings.ParamAdvShrink, ExpressionParameters.ValueType.Bool, 1f, true, false));
 					parameters.Add(Make(settings.ParamAdvBold, ExpressionParameters.ValueType.Bool, 0f, true, false));
 					parameters.Add(Make(settings.ParamAdvSize, ExpressionParameters.ValueType.Float, 0.5f, true, false));
+					if (settings.InstallKeyboard) parameters.Add(Make(settings.ParamKeyboardFollow, ExpressionParameters.ValueType.Bool, 0f, true, false));
 				}
 
 				targetParameters.parameters = parameters.ToArray();

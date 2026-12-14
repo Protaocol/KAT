@@ -92,6 +92,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			headScalePivotPath = null;
 
 			Material atlasCheckMaterial = Resources.Load<Material>("KAT_Misc/KAT_Text_Paged");
+			if (atlasCheckMaterial != null) KatPagedBuilder.EnsureColorArrayBound(atlasCheckMaterial);   // before the per-avatar copy is made
 			if (atlasCheckMaterial != null && !KatPagedBuilder.ValidateAtlasForSettings(settings, atlasCheckMaterial)) return false;
 
 			if (avatarRootTransform.Find("KillFrenzyAvatarText") == null) {

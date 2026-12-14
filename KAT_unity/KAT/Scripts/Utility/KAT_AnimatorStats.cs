@@ -58,7 +58,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			foreach (ChildAnimatorStateMachine child in machine.stateMachines) CollectMachine(child.stateMachine, row, seen);
 		}
 
-		[MenuItem("Tools/KAT/Animator Stats (selected controller)")]
 		public static void PrintSelected()
 		{
 			AnimatorController controller = Selection.activeObject as AnimatorController;

@@ -28,6 +28,11 @@ using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
 
+#if VRC_SDK_VRCSDK3
+    using Driver = VRC.SDK3.Avatars.Components.VRCAvatarParameterDriver;
+    using DriverParameter = VRC.SDKBase.VRC_AvatarParameterDriver.Parameter;
+#endif
+
 using KillFrenzy.AvatarTextTools.Settings;
 
 namespace KillFrenzy.AvatarTextTools.Utility
@@ -41,10 +46,10 @@ namespace KillFrenzy.AvatarTextTools.Utility
     
     WD-On cannot use that implicit persistence. This implementation therefore
     moves the RAM into local Animated Animator Parameters (AAPs). Character and
-    page persistence each use ONE dedicated WD-On layer that owns the complete
-    RAM/output set for that path. This is because with multiple WD-On override
-    layers, disjoint property ownership would otherwise cause higher layers to
-    write defaults into cells owned by lower layers.
+    page persistence each use ONE dedicated layer that owns the complete
+    RAM/output set for that path, so every state in that layer drives every
+    cell in its path and can safely run with writeDefaultValues = true (avoiding
+    mixed Write Defaults in the avatar's FX controller).
     
     Every normal state uses a Direct Blend Tree with Normalized Blend Values
     disabled. Every child has KAT_WDOnAlwaysOne as its direct weight. Normally
@@ -301,7 +306,10 @@ namespace KillFrenzy.AvatarTextTools.Utility
             AddAnyStateExactTransition(sm, clear, 255, settings.ParamTextPointer);
 
             // Pointer 0 always returns to the decoder state so stored RAM remains visible.
-            AddAnyStateEqualsTransition(sm, idle, 0, settings.ParamTextPointer);
+            // Also reference KAT_WDOnAlwaysOne in a transition condition and parameter driver so aggressive parameter optimizers never purge it.
+            EnsureAlwaysOneKept(idle, settings.ParamTextWdOnAlwaysOne);
+            AnimatorStateTransition charIdleTransition = AddAnyStateEqualsTransition(sm, idle, 0, settings.ParamTextPointer);
+            charIdleTransition.AddCondition(AnimatorConditionMode.Greater, 0.5f, settings.ParamTextWdOnAlwaysOne);
 
             // Recover invalid pointers rather than leaving the controller stuck in a write/clear state. 255 is excluded because it has the dedicated Clear state.
             AddInvalidPointerRecoveryTransitions(sm, idle, settings, settings.InstallKeyboard && settings.PointerAltSyncOffset != 0);
@@ -432,7 +440,9 @@ namespace KillFrenzy.AvatarTextTools.Utility
             clear.writeDefaultValues = true;
             AddAnyStateExactTransition(sm, clear, 255, settings.ParamTextPointer);
 
-            AddAnyStateEqualsTransition(sm, idle, 0, settings.ParamTextPointer);
+            EnsureAlwaysOneKept(idle, settings.ParamTextWdOnAlwaysOne);
+            AnimatorStateTransition pageIdleTransition = AddAnyStateEqualsTransition(sm, idle, 0, settings.ParamTextPointer);
+            pageIdleTransition.AddCondition(AnimatorConditionMode.Greater, 0.5f, settings.ParamTextWdOnAlwaysOne);
             AddInvalidPointerRecoveryTransitions(sm, idle, settings, keyboardAlt);
 
             return layer;
@@ -641,7 +651,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
             AddAnyStateEqualsTransition(sm, destination, value, parameter);
         }
 
-        private static void AddAnyStateEqualsTransition(
+        private static AnimatorStateTransition AddAnyStateEqualsTransition(
             AnimatorStateMachine sm,
             AnimatorState destination,
             int value,
@@ -652,6 +662,21 @@ namespace KillFrenzy.AvatarTextTools.Utility
             transition.duration = 0f;
             transition.canTransitionToSelf = false;
             transition.AddCondition(AnimatorConditionMode.Equals, value, parameter);
+            return transition;
+        }
+
+        private static void EnsureAlwaysOneKept(AnimatorState idle, string alwaysOneParam)
+        {
+#if VRC_SDK_VRCSDK3
+            Driver driver = idle.AddStateMachineBehaviour<Driver>();
+            driver.localOnly = true;
+            driver.parameters.Add(new DriverParameter
+            {
+                type = VRC.SDKBase.VRC_AvatarParameterDriver.ChangeType.Set,
+                name = alwaysOneParam,
+                value = 1f
+            });
+#endif
         }
 
         private static void AddFloatParameterIfMissing(AnimatorController controller, string name, float defaultValue = 0f)

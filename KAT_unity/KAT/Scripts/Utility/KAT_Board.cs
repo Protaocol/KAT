@@ -608,7 +608,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return sb.ToString();
 		}
 
-		[MenuItem("Tools/KAT/Check Board Controls (selected avatar)")]
 		public static void CheckSelected()
 		{
 			Transform t = Selection.activeTransform;

@@ -80,6 +80,8 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public const int ConstraintSourceHeadTop = 3;
 
 		public readonly string ParamKeyboardPrefix = "KAT_Keyboard";
+		// Local, saved bool (Advanced menu): where the keyboard stays once it is placed. false = frozen in the world, true = stays where it is relative to the avatar.
+		public readonly string ParamKeyboardFollow = "KAT_Keyboard_Follow";
 		public readonly string ParamKeyboardPressed = "KAT_KeyboardPressed";
 		public readonly string ParamKeyboardShift = "KAT_KeyboardShift";
 		public readonly string ParamKeyboardProximity = "KAT_KeyboardProximity";

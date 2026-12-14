@@ -257,7 +257,6 @@ class KatOscApp:
         self.window.mainloop()
 
     def _remember(self):
-        """Persist what the window shows, so the next start comes up the same (the command line still wins)."""
         self.ctl.settings["sync_params"] = self.sync_var.get()
         self.ctl.settings["page_format"] = self.format_var.get()
         self.ctl.save()

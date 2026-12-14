@@ -29,7 +29,7 @@ CONFIG_EXAMPLE = ROOT / "KAT_unity" / "KAT" / "KAT_Config.example.txt"
 MATERIAL_PROPERTIES = (
     "_MainColor", "_ShadowColor", "_OutlineWidth", "_Weight", "_GrowEnabled", "_GrowStart", "_GrowEnd",
     "_GrowAmount", "_ExtentScanSlots", "_BoxEnabled", "_ShrinkToFit", "_BackColor", "_BorderColor",
-    "_BorderWidth", "_Padding", "_CornerRadius", "_Scale", "_AnchorX", "_AnchorY", "_TailWidth",
+    "_BorderWidth", "_Padding", "_CornerRadius", "_Scale", "_EmojiScale", "_AnchorX", "_AnchorY", "_TailWidth",
     "_TailHeight", "_TailLean", "_TailMargin", "_TailSide",
 )
 

@@ -152,7 +152,7 @@ Shader "Unlit/KF_KeyboardShader"
 
 				float2 inBox = step(0.0, cell) * step(cell, 1.0);
 				float visible = inBox.x * inBox.y;
-				// the last two slots of a wide page are reserved for the keyboard's own use, and emoji pages are not drawn
+				// the last two slots of a wide page (253 backspace-hold, 254 FOLLOW) are reserved for the keyboard's own use; emoji pages draw in colour below
 				if (bank == 1 && slot >= 253) visible = 0.0;
 				bool isColor = (float)atlasPage >= _KeyColorStart;
 #ifndef KAT_KEY_COLOR

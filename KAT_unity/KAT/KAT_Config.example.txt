@@ -34,6 +34,7 @@
 # _Padding         = 0.5
 # _CornerRadius    = 0.5
 # _Scale           = 1
+# _EmojiScale      = 16
 # _AnchorX         = 0.5
 # _AnchorY         = 0
 # _TailWidth       = 1.6

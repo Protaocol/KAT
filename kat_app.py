@@ -150,7 +150,7 @@ class AppController:
 
     @classmethod
     def may_overflow(cls, text: str) -> bool:
-        return ":" in text[-(cls.OVERFLOW + 2):]
+        return ":" in text[-(cls.OVERFLOW + 2):-1]   # [-34:-1] = 2nd-last .. 34th-last, so a colon that was only just typed (the last character) doesn't count
 
     def _fits(self, text: str) -> bool:
         used = self.kat.measure_text_slots(text)

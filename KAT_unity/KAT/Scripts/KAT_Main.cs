@@ -61,7 +61,7 @@ namespace KillFrenzy.AvatarTextTools
 		[SerializeField] private int installKeyboard = 0; // the paged keyboard cannot set pages and costs 1 synced bit + 103 local floats
 		[SerializeField] private int syncParamSize = 1; // popup index: 2^(index + 1) synced floats per group, so 1 = 4 (default)
 		[SerializeField] private int pageFormatChoice = 0; // 0 = Auto (follow the built glyph atlas), 1 = format 2, 2 = format 3
-		[SerializeField] private bool useWriteDefaultsOn = false;
+		[SerializeField] private int writeDefaultsMode = 0; // 0 = Auto, 1 = On, 2 = Off
 		[SerializeField] private int slotCount = 128;
 		[SerializeField] private bool installBoardControls = false; // hold the board in a hand, drop it in the world, or drop it and let it follow you (needs VRC constraints, SDK 3.5+)
 		[SerializeField] private bool installAdvancedMenu = false; // adds an "Advanced" submenu of material tweaks inside "KAT Text" (the KAT Text menu itself is always installed)
@@ -94,6 +94,12 @@ namespace KillFrenzy.AvatarTextTools
 			"Auto (follow the built glyph atlas)",
 			"2 (default, two pages per synced float)",
 			"3 (one page per synced float, very large charsets)"
+		};
+
+		private static readonly string[] WriteDefaultsChoices = {
+			"Auto (detect from avatar FX)",
+			"On (WD-On)",
+			"Off (WD-Off)"
 		};
 
 		[MenuItem("Tools/KAT/Install KAT")]
@@ -228,7 +234,12 @@ namespace KillFrenzy.AvatarTextTools
 				EditorGUILayout.Space();
 
 				DrawInstallRemove("", "KAT VRChat", targetAvatar, "No VRChat avatar has been selected.",
-					() => KatPagedBuilder.PreflightInstall(GetKatSettings(KatSDK.VRChat)),
+					() => {
+						KatSettings s = GetKatSettings(KatSDK.VRChat);
+						if (!KatPagedBuilder.PreflightInstall(s)) return false;
+						KatAvatarInstaller.BackupAvatarAssets(targetAvatar, s);
+						return true;
+					},
 					() => KatAvatarInstaller.RemoveFromAvatar(targetAvatar, GetKatSettings(KatSDK.VRChat)),
 					InstallVRCAvatar);
 			}
@@ -254,7 +265,12 @@ namespace KillFrenzy.AvatarTextTools
 				DrawOptions(true);
 
 				DrawInstallRemove("", "KAT ChilloutVR", targetCVRAvatar, "No ChilloutVR avatar has been selected.",
-					() => KatPagedBuilder.PreflightInstall(GetKatSettings(KatSDK.ChilloutVR)),
+					() => {
+						KatSettings s = GetKatSettings(KatSDK.ChilloutVR);
+						if (!KatPagedBuilder.PreflightInstall(s)) return false;
+						KatAvatarInstaller.BackupAvatarAssets(targetCVRAvatar, s);
+						return true;
+					},
 					() => KatAvatarInstaller.RemoveFromAvatar(targetCVRAvatar, GetKatSettings(KatSDK.ChilloutVR)),
 					InstallCVRAvatar);
 			}
@@ -394,9 +410,45 @@ namespace KillFrenzy.AvatarTextTools
 			return atlasFormat != 0 ? atlasFormat : KatSettings.PageFormat2;
 		}
 
+		private AnimatorController GetAutoDetectController()
+		{
+			#if VRC_SDK_VRCSDK3
+				if (tab == 1 && targetController != null) return targetController;
+				if (targetAvatar != null) {
+					foreach (VRCAvatarDescriptor.CustomAnimLayer layer in targetAvatar.baseAnimationLayers) {
+						if (layer.type == VRCAvatarDescriptor.AnimLayerType.FX && layer.animatorController != null) {
+							return layer.animatorController as AnimatorController;
+						}
+					}
+				}
+			#endif
+			#if CVR_CCK_EXISTS
+				if (targetCVRAvatar != null && targetCVRAvatar.avatarSettings != null && targetCVRAvatar.avatarSettings.baseController != null) {
+					return targetCVRAvatar.avatarSettings.baseController as AnimatorController;
+				}
+			#endif
+			return targetController;
+		}
+
+		private bool ResolveWriteDefaultsOn(out AnimatorController inspectedController, out int wdOnCount, out int wdOffCount)
+		{
+			inspectedController = null;
+			wdOnCount = 0;
+			wdOffCount = 0;
+			if (writeDefaultsMode == 1) return true;
+			if (writeDefaultsMode == 2) return false;
+			inspectedController = GetAutoDetectController();
+			return KatAnimatorInstaller.DetectWriteDefaultsOn(inspectedController, null, out wdOnCount, out wdOffCount);
+		}
+
+		private bool ResolveWriteDefaultsOn()
+		{
+			return ResolveWriteDefaultsOn(out _, out _, out _);
+		}
+
 		private KatSettings GetKatSettings(int sdk) {
 			int syncParams = 1 << (Mathf.Clamp(syncParamSize, 0, SyncChoices.Length - 1) + 1);
-			return new KatSettings(sdk, installKeyboard != 0, attachmentPoint, syncParams, useWriteDefaultsOn: useWriteDefaultsOn, slotCount: slotCount, installAdvancedMenu: installAdvancedMenu, installBoardControls: installBoardControls && KatBoard.IsAvailable(), config: GetConfig(),
+			return new KatSettings(sdk, installKeyboard != 0, attachmentPoint, syncParams, useWriteDefaultsOn: ResolveWriteDefaultsOn(), slotCount: slotCount, installAdvancedMenu: installAdvancedMenu, installBoardControls: installBoardControls && KatBoard.IsAvailable(), config: GetConfig(),
 				pageFormat: ResolvePageFormat());
 		}
 
@@ -482,11 +534,24 @@ namespace KillFrenzy.AvatarTextTools
 			}
 
 			EditorGUILayout.Space();
-			useWriteDefaultsOn = EditorGUILayout.Toggle(
-				new GUIContent("WD-On",
-					"Off (default): Avatar is WD-Off\nOn: Avatar is WD-On.\nIf WD-Off at WD-on avatar, text will disappear"),
-				useWriteDefaultsOn);
-			if (useWriteDefaultsOn) {
+			EditorGUILayout.LabelField(new GUIContent("Write Defaults (WD)",
+				"Auto (default): Detects WD-On vs WD-Off from non-KAT layers on the selected avatar's FX controller.\n" +
+				"On: Force WD-On (the text AND the in-game keyboard are built in their WD-On form).\n" +
+				"Off: Force WD-Off.\nIf WD-Off is installed on a WD-On avatar, text will disappear."));
+			writeDefaultsMode = EditorGUILayout.Popup(Mathf.Clamp(writeDefaultsMode, 0, WriteDefaultsChoices.Length - 1), WriteDefaultsChoices);
+			bool resolvedWdOn = ResolveWriteDefaultsOn(out AnimatorController wdController, out int wdOnCount, out int wdOffCount);
+			if (writeDefaultsMode == 0) {
+				if (wdController == null) {
+					EditorGUILayout.HelpBox("Auto: No FX Animator Controller found yet — defaulting to WD-Off.", MessageType.None);
+				} else if (wdOnCount == 0 && wdOffCount == 0) {
+					EditorGUILayout.HelpBox("Auto: No non-KAT states found in '" + wdController.name + "' — defaulting to WD-Off.", MessageType.None);
+				} else if (resolvedWdOn) {
+					EditorGUILayout.HelpBox("Auto: Detected WD-On from '" + wdController.name + "' (" + wdOnCount + " WD-On, " + wdOffCount + " WD-Off non-KAT states).", MessageType.None);
+				} else {
+					EditorGUILayout.HelpBox("Auto: Detected WD-Off from '" + wdController.name + "' (" + wdOffCount + " WD-Off non-KAT states).", MessageType.None);
+				}
+			}
+			if (resolvedWdOn) {
 				EditorGUILayout.LabelField("Text slots (fewer = fewer local memory floats, doesn't affect synced bits)");
 				int[] slotChoices = new int[4] { 32, 64, 96, 128 };
 				int slotIndex = System.Array.IndexOf(slotChoices, slotCount);
@@ -522,7 +587,7 @@ namespace KillFrenzy.AvatarTextTools
 
 				if (installKeyboard != 0) {
 					EditorGUILayout.HelpBox(
-						"The in-game keyboard adds 1 synced bit and 103 animator-only floats.",
+						"The in-game keyboard adds 1 synced bit and 103 animator-only floats." + (resolvedWdOn ? " With WD-On active its main layer is installed with write-defaults-safe clips." : ""),
 						MessageType.Warning);
 				}
 

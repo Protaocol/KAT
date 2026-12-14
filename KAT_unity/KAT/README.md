@@ -40,7 +40,9 @@ Against the stock KillFrenzyAvatarText package, this build:
 - Adds paging animator layers and `KAT_PageSync*` parameters, auto-detected by the client.
 - Supports **two page formats** (see below). The format is selected by the installer and must match the
   atlas metadata; the OSC client reads it back from the avatar, so there is nothing to configure on it.
-- You can now use it with **WD on** too yayayay, just tick a box at installation and get some extra parameters to compensate
+- You can now use it with **WD on** too yayayay, just tick a box at installation and get some extra parameters to compensate.
+  The same box also switches the **in-game keyboard** to its WD-on form (see "Keyboard with WD on" below).
+- **Emoji-only text is drawn bigger** (default 2x in both directions), see "Emoji" below.
 
 ## Page format
 
@@ -110,6 +112,28 @@ If the atlas folder has `color_page_*.png` files (the emoji, see the root README
 (BC7, sRGB, with an RGBA32 fallback) and turns on `KAT_COLOR_GLYPHS` on `KAT_Text_Paged`. Emoji pages count towards the page limit
 (14 wide pages in format 2).
 
+**The emoji array is attached for you.** Build Glyph Array puts `KAT_ColorArray` on `KAT_Text_Paged` (`_ColorArray`, `_ColorPageStart`, the
+`KAT_COLOR_GLYPHS` keyword) in the same step as the glyph array, and checks that it really got there. The arrays are now built next to the material in
+`Resources/KAT_Misc` (found by its Resources path, not by the first "KAT_Text" search hit). If a text material ever ends up without its emoji array
+(reverted material, hand-made arrays), **Install KAT** finds `KAT_ColorArray.asset` in the project and attaches it before the avatar's material copy is made.
+Nothing is removed and nothing happens when the atlas has no emoji.
+
+**Emoji-only text fills the box.** When every visible glyph on the board is an emoji (blank slots and the second half of a wide glyph don't count),
+the shader draws the slots as large as the quad allows. The factor is not hardcoded: it is the biggest one where the used columns and rows still fit the
+room inside the padding, from `_RowLength`, `_RowColumns` and the quad's aspect. One or two emoji fill the height, a longer message fills the width, and a very long one
+ends up at normal size. `_EmojiScale` (default 16) is only a cap on that factor; 1 turns it off. Rules:
+
+* It needs **Shrink Box To Text** (the default; also in the Advanced menu). With a fixed full-size box the whole grid has to fit the quad, so there is
+  nothing to grow into and nothing is magnified.
+* One non-emoji glyph anywhere (a letter, punctuation, a text-page wide glyph) switches it off for the whole message. Spaces are fine.
+* It is decided per message in the vertex shader from the same scan as the box, so `Box Extent Scan Slots` applies to it.
+* Padding, border and corner radius keep their size.
+
+**Emoji showing up as a wrong glyph.** If a slot's page does not exist in the glyph array, Unity used to clamp the slice index and draw the glyph with the same
+slot number from the LAST page. That is what an emoji looked like when the emoji array or its keyword was missing from the avatar's material. The shader now
+leaves such a slot blank instead, and **Install KAT** refuses to install (with a dialog) when the imported atlas has emoji pages but the material has no emoji
+array, the keyword is off, the array is too shallow, or `_ColorPageStart` disagrees with `atlas_meta.json`.
+
 **The mipmaps use a Kaiser filter.** When a texture is built from script, Unity always makes box-filtered mips, and the importer's Kaiser
 option only applies to textures it imports itself. So `KatMips` (in `KAT_Paged.cs`) makes the mips by hand, with a 2x Kaiser-windowed sinc
 downsample, for both the SDF array (R8 / BC4) and the emoji array (BC7 / RGBA32). The emoji are filtered premultiplied, so their
@@ -132,6 +156,24 @@ undone/don't know how to do so feel free to add whatever feature you want and pu
   Defaults off), so only changed groups are ever rewritten.
 - The shader reads the remembered `_CharN`/`_PageN` material values each frame, samples the SDF atlas,
   and draws text plus an optional box/border/tail.
+
+## Keyboard with WD on
+
+Ticking **WD-On** at install now covers the keyboard too. Typing itself never needed anything special (the keyboard's states only set parameters through
+drivers, and the WD-on text layers already have the one-slot-at-a-time pointer states it uses). What broke was the main `KAT_Keyboard` layer: with WD off its
+typing states can be "empty" (KAT_Nothing) because the keyboard object just stays as StandBy left it, but with WD on every state writes the default of every
+property the layer animates, so the keyboard switched itself off while a key, Space, Clear, Backspace or a wide glyph's follow-up state was active.
+`KatKeyboardWdOn` (`Utility/KAT_KeyboardWdOn.cs`) gives each state of that layer a clip with the full property set holding the value that state means (Disabled,
+Init, Enable, and Enable-held-for-1-s for the typing states, so exit times keep their timing). The Shift, Proximity, Highlight, Legend, Page and key-scan
+layers already had a complete clip in every state and are untouched. With WD off nothing changes. **Not tested in a real avatar build**: check Shift, a wide
+glyph, Backspace and the page arrows in game.
+
+## Keyboard: stay in the world or follow the avatar
+
+With the **Advanced menu** installed, it has a **Keyboard: Follow Me (off = stays in world)** toggle (`KAT_Keyboard_Follow`, local, saved, off by default).
+Off: the keyboard stays where it was placed in the world, as before. On: it stays where it is relative to the avatar and moves with it. It is one tiny layer that
+switches `KillFrenzyAvatarKeyboard/ConstraintWorld` (the world-freeze constraint the keyboard clips always turned on) and nothing else, so it works with WD on or off.
+There is no grab handle yet: the keyboard is still placed in front of you when you switch it on.
 
 ## In-game keyboard: pages, halves and key legends
 

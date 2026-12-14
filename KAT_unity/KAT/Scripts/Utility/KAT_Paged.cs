@@ -431,16 +431,16 @@ namespace KillFrenzy.AvatarTextTools.Utility
 		private const string ColorArrayAssetName = "KAT_ColorArray.asset";
 		public const string ColorGlyphsKeyword = "KAT_COLOR_GLYPHS";
 
-		[MenuItem("Tools/KAT/KAT Paged/Build Glyph Array + Material (R8)")]
+		[MenuItem("Tools/KAT/Build Glyph Array/Build Glyph Array + Material (R8)")]
 		public static void BuildR8() { BuildFromDialog(false); }
 
-		[MenuItem("Tools/KAT/KAT Paged/Build Glyph Array + Material (BC4)")]
+		[MenuItem("Tools/KAT/Build Glyph Array/Build Glyph Array + Material (BC4)")]
 		public static void BuildBC4() { BuildFromDialog(true); }
 
-		[MenuItem("Tools/KAT/KAT Paged/Rebuild From Last Imported Pages (R8)")]
+		[MenuItem("Tools/KAT/Build Glyph Array/Rebuild From Last Imported Pages (R8)")]
 		public static void RebuildLastR8() { RebuildFromImportedCopy(false); }
 
-		[MenuItem("Tools/KAT/KAT Paged/Rebuild From Last Imported Pages (BC4)")]
+		[MenuItem("Tools/KAT/Build Glyph Array/Rebuild From Last Imported Pages (BC4)")]
 		public static void RebuildLastBC4() { RebuildFromImportedCopy(true); }
 
 		private static void BuildFromDialog(bool bc4)
@@ -544,13 +544,12 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				}
 			}
 
-			string[] found = AssetDatabase.FindAssets("KAT_Text t:Material");
-			if (found.Length == 0) {
+			string stockPath = FindStockTextMaterialPath();
+			if (string.IsNullOrEmpty(stockPath)) {
 				Debug.LogError("KAT Paged: could not find the stock KAT_Text material to locate Resources/KAT_Misc.");
 				DestroyPages(pages);
 				return;
 			}
-			string stockPath = AssetDatabase.GUIDToAssetPath(found[0]);
 			string outDir = Path.GetDirectoryName(stockPath).Replace('\\', '/');
 
 			Texture2DArray array = bc4 ? BuildBC4Array(pages, size) : null;
@@ -605,9 +604,12 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			if (AssetDatabase.LoadAssetAtPath<Texture2DArray>(colorPath) != null) AssetDatabase.DeleteAsset(colorPath);
 			if (colorArray != null) {
 				AssetDatabase.CreateAsset(colorArray, colorPath);
-				material.SetTexture("_ColorArray", AssetDatabase.LoadAssetAtPath<Texture2DArray>(colorPath));
-				material.SetFloat("_ColorPageStart", files.Length);
-				material.EnableKeyword(ColorGlyphsKeyword);
+				AssetDatabase.ImportAsset(colorPath, ImportAssetOptions.ForceSynchronousImport);
+				BindColorArray(material, AssetDatabase.LoadAssetAtPath<Texture2DArray>(colorPath), files.Length);
+				if (material.GetTexture("_ColorArray") == null) {
+					Debug.LogError("KAT Paged: the emoji array was built (" + colorPath + ") but could not be attached to " + matPath +
+						". Check that the material uses the shader " + ShaderName + " and has a _ColorArray property.");
+				}
 			} else {
 				// No emoji in this atlas: make sure nothing left over from an earlier build stays on the material.
 				if (material.HasProperty("_ColorArray")) material.SetTexture("_ColorArray", null);
@@ -630,6 +632,73 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			if (colorPages != null) DestroyPages(colorPages);
 			Debug.Log("KAT Paged: " + files.Length + " pages of " + size + "x" + size + " -> " + arrayPath + " (" + array.format + ") and " + matPath +
 				(colorArray != null ? "; " + colorFiles.Length + " emoji pages -> " + colorPath + " (" + colorArray.format + "), emoji pages start at page " + files.Length : ""));
+		}
+
+		// Finds the stock text material that lives in Resources/KAT_Misc. Looking it up by its Resources path (instead of the first
+		// "KAT_Text" search hit, which can be the per-avatar copy in the generated folder) makes sure the arrays are built next to the
+		// material the installer actually loads.
+		private static string FindStockTextMaterialPath()
+		{
+			foreach (string name in new[] { "KAT_Text_Paged", "KAT_Text" }) {
+				Material m = Resources.Load<Material>("KAT_Misc/" + name);
+				if (m != null) {
+					string path = AssetDatabase.GetAssetPath(m);
+					if (!string.IsNullOrEmpty(path)) return path;
+				}
+			}
+			string[] found = AssetDatabase.FindAssets("KAT_Text t:Material");
+			foreach (string guid in found) {
+				string path = AssetDatabase.GUIDToAssetPath(guid);
+				if (path.Replace('\\', '/').Contains("/Resources/KAT_Misc/")) return path;
+			}
+			return found.Length > 0 ? AssetDatabase.GUIDToAssetPath(found[0]) : null;
+		}
+
+		// Puts the emoji array on the text material: the texture, the first emoji page number and the keyword.
+		private static void BindColorArray(Material material, Texture2DArray colorArray, int firstColorPage)
+		{
+			if (material == null || colorArray == null || !material.HasProperty("_ColorArray")) return;
+			material.SetTexture("_ColorArray", colorArray);
+			material.SetFloat("_ColorPageStart", Mathf.Clamp(firstColorPage, 1, 255));
+			material.EnableKeyword(ColorGlyphsKeyword);
+		}
+
+		// The glyph array is attached when it is built, and so is the emoji array, but a material can still end up without it: it was
+		// rebuilt from an older copy, the arrays were regenerated by hand, or the material asset was reverted by version control while the
+		// generated KAT_ColorArray.asset stayed. This looks for an emoji array in the project and, if the text material has none (or has
+		// lost the keyword / start page), attaches it. It never removes anything, and does nothing when there is no emoji array.
+		// Returns true when it changed the material.
+		public static bool EnsureColorArrayBound(Material textMaterial)
+		{
+			if (textMaterial == null || !textMaterial.HasProperty("_ColorArray")) return false;
+
+			Texture2DArray bound = textMaterial.GetTexture("_ColorArray") as Texture2DArray;
+			Texture2DArray colorArray = bound;
+			if (colorArray == null) {
+				string[] guids = AssetDatabase.FindAssets("KAT_ColorArray t:Texture2DArray");
+				if (guids.Length == 0) return false;
+				colorArray = AssetDatabase.LoadAssetAtPath<Texture2DArray>(AssetDatabase.GUIDToAssetPath(guids[0]));
+				if (colorArray == null) return false;
+			}
+
+			// Emoji pages follow the SDF pages: the start page is what the atlas metadata says, else the depth of the glyph array.
+			int start = ReadMetaColorPageStart(ImportedPagesFolder());
+			if (start <= 0) {
+				Texture2DArray glyphs = textMaterial.HasProperty("_GlyphArray") ? textMaterial.GetTexture("_GlyphArray") as Texture2DArray : null;
+				start = glyphs != null ? glyphs.depth : 0;
+			}
+			if (start <= 0) return false;   // no glyph array, so there is nothing to put the emoji after
+
+			bool keywordOn = textMaterial.IsKeywordEnabled(ColorGlyphsKeyword);
+			bool startOk = textMaterial.HasProperty("_ColorPageStart") && Mathf.RoundToInt(textMaterial.GetFloat("_ColorPageStart")) == start;
+			if (bound != null && keywordOn && startOk) return false;
+
+			BindColorArray(textMaterial, colorArray, start);
+			EditorUtility.SetDirty(textMaterial);
+			AssetDatabase.SaveAssets();
+			Debug.Log("KAT Paged: the text material had no complete emoji setup; attached " + AssetDatabase.GetAssetPath(colorArray) +
+				" (emoji pages start at page " + start + ").");
+			return true;
 		}
 
 		[Serializable]
@@ -734,17 +803,28 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			Material textMaterial = Resources.Load<Material>("KAT_Misc/KAT_Text_Paged");
 			if (textMaterial == null) {
 				Debug.LogWarning("KAT: no paged glyph atlas has been built in this project yet, so the stock text material will be installed. " +
-					"Run Tools > KillFrenzy > KAT Paged > Build Glyph Array + Material first for the paged text.");
+					"Run Tools > KAT > Build Glyph Array > Build Glyph Array + Material (R8) first for the paged text.");
 				return true;
 			}
+			EnsureColorArrayBound(textMaterial);   // the emoji array is attached at build time; this repairs a material that lost it
 			if (settings.InstallKeyboard) KatKeyboardPaging.SyncMaterial(textMaterial);   // an atlas built before the keyboard got live legends still works
 			return ValidateAtlasForSettings(settings, textMaterial);
 		}
 
 		public static bool ValidateAtlasForSettings(KatSettings settings, Material textMaterial)
 		{
-			Texture2DArray atlas = textMaterial != null && textMaterial.HasProperty("_GlyphArray") ? textMaterial.GetTexture("_GlyphArray") as Texture2DArray : null;
-			if (atlas == null) return true; // not a paged material; nothing to check
+			bool pagedMaterial = textMaterial != null && textMaterial.HasProperty("_GlyphArray");
+			Texture2DArray atlas = pagedMaterial ? textMaterial.GetTexture("_GlyphArray") as Texture2DArray : null;
+			if (!pagedMaterial) return true; // not a paged material; nothing to check
+			if (atlas == null) {
+				// The paged material is committed to git but KAT_GlyphArray.asset is generated and isn't, so after a fresh clone or a git clean
+				// the material points at nothing. Installing anyway gives an avatar whose text never shows, with no error, so stop here.
+				string missing = "The paged text material (KAT_Text_Paged) has no glyph array, so no text would ever show. " +
+					"Run Tools > KAT > Build Glyph Array > Build Glyph Array + Material (R8) and pick the atlas folder made by font2atlas.py / build_atlas.py, then install again.";
+				Debug.LogError("KAT Paged: " + missing);
+				EditorUtility.DisplayDialog("KAT install stopped", missing, "OK");
+				return false;
+			}
 
 			Texture2DArray colorAtlas = textMaterial.HasProperty("_ColorArray") ? textMaterial.GetTexture("_ColorArray") as Texture2DArray : null;
 			int depth = atlas.depth + (colorAtlas != null ? colorAtlas.depth : 0); // emoji pages use up page numbers too
@@ -756,6 +836,24 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			} else if (metaFormat != 0 && metaFormat != settings.PageFormat) {
 				problem = "The imported atlas was built for page format " + metaFormat + " but the installer is set to page format " + settings.PageFormat +
 					". Set the installer's Page format to Auto so it follows the atlas (or rebuild the atlas/charset with the --format you want and build the glyph array again).";
+			}
+			// Emoji were imported with this atlas but the material cannot draw them: every emoji the app sends would come out as a different glyph
+			// (or blank), at the same position. Stop instead of installing an avatar that does that.
+			string importedFolder = ImportedPagesFolder();
+			int importedColorPages = Directory.Exists(importedFolder) ? Directory.GetFiles(importedFolder, ColorPagePattern).Length : 0;
+			if (problem == null && importedColorPages > 0) {
+				if (colorAtlas == null || !textMaterial.IsKeywordEnabled(ColorGlyphsKeyword)) {
+					problem = "The imported atlas has " + importedColorPages + " emoji page(s) but the text material has no emoji array (or its " + ColorGlyphsKeyword +
+						" keyword is off), so emoji would show as the wrong glyph. Run Build Glyph Array + Material again.";
+				} else if (colorAtlas.depth < importedColorPages) {
+					problem = "The emoji array has " + colorAtlas.depth + " page(s) but the imported atlas has " + importedColorPages + ". Run Build Glyph Array + Material again.";
+				} else {
+					int metaStart = ReadMetaColorPageStart(importedFolder);
+					int matStart = textMaterial.HasProperty("_ColorPageStart") ? Mathf.RoundToInt(textMaterial.GetFloat("_ColorPageStart")) : 0;
+					if (metaStart > 0 && matStart != metaStart) {
+						problem = "The material says emoji pages start at page " + matStart + " but the atlas says " + metaStart + ". Run Build Glyph Array + Material again.";
+					}
+				}
 			}
 			if (problem != null) {
 				Debug.LogError("KAT Paged: " + problem);
@@ -958,6 +1056,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				advanced.controls.Add(MakeToggle("Show Box", settings.ParamAdvBox, 1f));
 				advanced.controls.Add(MakeToggle("Shrink Box To Text", settings.ParamAdvShrink, 1f));
 				advanced.controls.Add(MakeToggle("Bold Text", settings.ParamAdvBold, 1f));
+				if (settings.InstallKeyboard) advanced.controls.Add(MakeToggle("Keyboard: Follow Me (off = stays in world)", settings.ParamKeyboardFollow, 1f));
 
 				ExpressionsMenu.Control size = new ExpressionsMenu.Control();
 				size.name = "Board Size";

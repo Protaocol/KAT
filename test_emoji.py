@@ -390,5 +390,27 @@ class AtlasPages(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(out, "color_page_00.png")))
 
 
+class ShaderExtentScan(unittest.TestCase):
+    """UsedExtent() must stay signed. With a uint row length, `max(lastCol, s - r * rowLen)` is compared as unsigned, lastCol
+    (-1) can never be beaten, and the box, border, shrink-to-fit and centring all switch off (text sits at the top-left)."""
+
+    def _body(self, path):
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        start = src.index("float3 UsedExtent()")
+        return src[start:src.index("return float3((float)lastCol", start)]
+
+    def test_extent_scan_is_signed(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        shader = os.path.join(here, "KAT_unity", "KAT", "Shaders", "KF_AvatarTextShaderPaged.shader")
+        template = os.path.join(here, "KAT_unity", "KAT", "tools", "shader_template.txt")
+        for path in (shader, template):
+            body = self._body(path)
+            self.assertNotIn("uint rowLen ", body, path)
+            self.assertNotIn("uint rowCount", body, path)
+            self.assertIn("int rowLen", body, path)
+            self.assertIn("int lastCol = -1", body, path)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

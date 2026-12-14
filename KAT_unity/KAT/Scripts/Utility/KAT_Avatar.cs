@@ -274,6 +274,65 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 		}
 
+		#if VRC_SDK_VRCSDK3
+			public static void BackupAvatarAssets(VRCAvatarDescriptor avatarDescriptor, KatSettings settings)
+			{
+				if (avatarDescriptor == null || settings == null) return;
+				AnimatorController fx = null;
+				foreach (VRCAvatarDescriptor.CustomAnimLayer animLayer in avatarDescriptor.baseAnimationLayers) {
+					if (animLayer.type == VRCAvatarDescriptor.AnimLayerType.FX && animLayer.animatorController != null) {
+						fx = animLayer.animatorController as AnimatorController;
+						break;
+					}
+				}
+				BackupExistingAssets(settings, fx, avatarDescriptor.expressionParameters, avatarDescriptor.expressionsMenu);
+			}
+		#endif
+
+		#if CVR_CCK_EXISTS
+			public static void BackupAvatarAssets(CVRAvatar avatarDescriptor, KatSettings settings)
+			{
+				if (avatarDescriptor == null || settings == null || avatarDescriptor.avatarSettings == null) return;
+				AnimatorController ctrl = avatarDescriptor.avatarSettings.baseController as AnimatorController;
+				if (ctrl != null && AssetDatabase.GetAssetPath(ctrl) == CCK_SOURCE_ANIMATOR_PATH) ctrl = null;
+				BackupExistingAssets(settings, ctrl);
+			}
+		#endif
+
+		private static void BackupExistingAssets(KatSettings settings, params UnityEngine.Object[] assets)
+		{
+			string rootFolder = "Assets/" + settings.GeneratedOutputFolderName;
+			string backupsRoot = rootFolder + "/Backups";
+			string stampFolder = backupsRoot + "/" + System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
+			bool createdFolder = false;
+
+			foreach (Object asset in assets) {
+				if (asset == null) continue;
+				string srcPath = AssetDatabase.GetAssetPath(asset);
+				if (string.IsNullOrEmpty(srcPath) || !srcPath.StartsWith("Assets/")) continue;
+				if (srcPath.StartsWith(backupsRoot + "/")) continue;
+
+				if (!createdFolder) {
+					CreateOutputFolder(settings);
+					if (!AssetDatabase.IsValidFolder(backupsRoot)) {
+						AssetDatabase.CreateFolder(rootFolder, "Backups");
+					}
+					if (!AssetDatabase.IsValidFolder(stampFolder)) {
+						AssetDatabase.CreateFolder(backupsRoot, System.IO.Path.GetFileName(stampFolder));
+					}
+					createdFolder = true;
+				}
+
+				string fileName = System.IO.Path.GetFileName(srcPath);
+				string destPath = AssetDatabase.GenerateUniqueAssetPath(stampFolder + "/" + fileName);
+				if (AssetDatabase.CopyAsset(srcPath, destPath)) {
+					Debug.Log("KAT: backed up " + srcPath + " -> " + destPath);
+				} else {
+					Debug.LogWarning("KAT: could not back up " + srcPath + " before install.");
+				}
+			}
+		}
+
 	}
 }
 
