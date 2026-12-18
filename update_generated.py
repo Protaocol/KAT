@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""
-Synchronize generated protocol/config/shader artifacts from protocol.json.
-
-The protocol file is the single editable source for wire dimensions and page-format defaults. This tool updates the
-Unity installer constants, regenerates the paged shader from its template, refreshes the KAT config example, and runs
-static protocol validation. Use --check in CI to verify that generated files already match protocol.json.
-"""
+"""Synchronize KAT_Settings.cs, KAT_Config.example.txt, and KF_AvatarTextShaderPaged.shader from protocol.json."""
 from __future__ import annotations
 
 import argparse
@@ -92,22 +86,6 @@ def render_settings(p: dict) -> str:
         text, n = re.subn(pat, repl, text)
         if n != 1:
             raise ValueError(f"expected one settings match for {pat!r}, found {n}")
-    # These comments describe the current implementation and intentionally stay synchronized with the values.
-    text = re.sub(
-        r"// Page wire formats .*?\n\s*// Format 3 .*?\n\s*// the client,\n\s*// the animator and the shader must all agree on it\.\n",
-        "// Page wire formats are defined in protocol.json. Format 2 packs page pairs; format 3 stores one page per slot.\n"
-        "\t\t// The selected format is shared by the charset, atlas, animator, material and shader.\n",
-        text,
-        count=1,
-        flags=re.S,
-    )
-    text = re.sub(r"// 2 \(default\) or 3, see PageFormat2 / PageFormat3\.", "// Active page format selected by the installer.", text, count=1)
-    text = re.sub(
-        r"// Parameters, menu controls and style/head-scale layers are omitted together when this is false\.",
-        "// Parameters, menu controls and style/head-scale layers are omitted together when this is false.",
-        text,
-        count=1,
-    )
     return text
 
 def update_settings(p: dict) -> bool:

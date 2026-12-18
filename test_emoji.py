@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for emoji, shortcodes and the format 3 symbol block.
-
-Run it with:  python test_emoji.py
-It only needs the standard library plus the project's own requirements: no OSC server, no Unity.
-"""
+"""Tests for emoji, shortcodes, symbol blocks, and shader extent scan."""
 import json
 import os
 import sys
@@ -204,7 +200,6 @@ class IdenticalPictures(unittest.TestCase):
 
 
 class _FakeKat:
-    """Just enough of KatOsc for AppController.fit: one slot per character, 10 slots."""
     text_length = 10
     expired_count = 0
 
@@ -391,8 +386,7 @@ class AtlasPages(unittest.TestCase):
 
 
 class ShaderExtentScan(unittest.TestCase):
-    """UsedExtent() must stay signed. With a uint row length, `max(lastCol, s - r * rowLen)` is compared as unsigned, lastCol
-    (-1) can never be beaten, and the box, border, shrink-to-fit and centring all switch off (text sits at the top-left)."""
+    """UsedExtent() must stay signed so max(lastCol, ...) does not promote -1 to 0xFFFFFFFF."""
 
     def _body(self, path):
         with open(path, encoding="utf-8") as f:

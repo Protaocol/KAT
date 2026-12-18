@@ -37,7 +37,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 	{
 		private const float HoldLength = 1f;   // KAT_Nothing is one second long
 
-		// Call after the keyboard layers have been added and before write defaults are forced on for the KAT layers.
+		// Run after adding keyboard layers, before forcing WD on.
 		public static bool Apply(AnimatorController controller, KatSettings settings, KatAnimations animations)
 		{
 			if (controller == null || settings == null || animations == null) return false;
@@ -77,7 +77,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return true;
 		}
 
-		// A copy of `source` with every curve kept. stretchTo > 0 flattens each curve to its first value and makes the clip that long.
 		private static AnimationClip Copy(KatSettings settings, string name, AnimationClip source, float stretchTo)
 		{
 			AnimationClip clip = KatPagedClips.LoadOrCreateClip(settings, name);

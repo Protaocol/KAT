@@ -1,10 +1,3 @@
-/*
-Prints how big an animator controller is, layer by layer, so a slow avatar build can be traced to the layers that cause it.
-
-Select an Animator Controller asset in the Project window (the avatar's FX controller) and run Tools > KAT > Animator Stats (selected controller).
-The Console gets one line per layer, biggest first, and a total. Run it on a build with the keyboard and one without and compare.
-*/
-
 #if UNITY_EDITOR
 
 using System.Collections.Generic;
@@ -62,7 +55,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 		{
 			AnimatorController controller = Selection.activeObject as AnimatorController;
 			if (controller == null) {
-				Debug.LogWarning("KAT animator stats: select an Animator Controller asset in the Project window first.");
+				Debug.LogWarning("Select an animator controller first!!");
 				return;
 			}
 
@@ -86,7 +79,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			rows.Sort((a, b) => (b.transitions + b.conditions + b.bindings).CompareTo(a.transitions + a.conditions + a.bindings));
 
 			StringBuilder sb = new StringBuilder();
-			sb.AppendLine("KAT animator stats for " + controller.name + " (" + controller.layers.Length + " layers, " + controller.parameters.Length + " parameters), biggest first:");
+			sb.AppendLine("stat for " + controller.name + " (" + controller.layers.Length + " layers, " + controller.parameters.Length + " parameters), biggest first:");
 			foreach (Row r in rows) sb.AppendLine(Format(r));
 			sb.Append(Format(total));
 			Debug.Log(sb.ToString());

@@ -1,22 +1,8 @@
-"""Load the machine-readable KAT protocol definition used by the Python side.
+"""KAT wire protocol constants and page-format helpers loaded from protocol.json.
 
-CONSTANT CLASSIFICATION (so nobody has to re-derive it)
-
-  protocol invariants, the same in every page format
-      SYMBOLS (255), SLOTS_PER_PAGE (255), FOLLOW (254), POINTER_CLEAR (255), NARROW_CELLS (128),
-      TEXT_LENGTH / LINE_LENGTH / LINE_COUNT, the SYNC_PARAMS_* range
-  page-format dependent (use the helpers below, never a bare constant)
-      max page number, number of wide pages, max wide glyphs, page floats per sync group, wire bits per slot
-      -> max_page(fmt), wide_pages(fmt), max_wide(fmt), page_param_count(sync, fmt), bits_per_slot(fmt)
-  format-2-only artifacts
-      PAGE_BASE (15): the base-15 pair packing ``pa * 15 + pb``. Format 3 has no packing base at all.
-  format-2 capacity constants
-      WIDE_PAGES (14) and MAX_WIDE (3570) describe the format-2 capacity.
-
-PAGE FORMATS
-  2  (default)  two page numbers share one synced float: ``pa * 15 + pb``.  pages 0..14, 12 bits per slot.
-  3  (opt-in)   one page number per synced float.                            pages 0..253, 16 bits per slot.
-  A charset/avatar uses one page format for its whole runtime configuration.
+Page formats:
+  2 (default): packs two page indices per float (pa * 15 + pb, pages 0..14, 12 bits/slot).
+  3 (opt-in):  one page index per float (pages 0..253, 16 bits/slot).
 """
 
 from __future__ import annotations
@@ -50,9 +36,9 @@ NARROW_CELLS = int(_PROTOCOL["narrow_cells"])
 WIDE_PAGES = int(_PROTOCOL["wide_pages"])
 FOLLOW = int(_PROTOCOL["follow_symbol"])
 POINTER_CLEAR = int(_PROTOCOL["pointer_clear"])
-MAX_WIDE = WIDE_PAGES * SLOTS_PER_PAGE          # FORMAT 2 capacity; see max_wide(fmt) for the general form
+MAX_WIDE = WIDE_PAGES * SLOTS_PER_PAGE          # Format-2 capacity; use max_wide(fmt) in general
 
-PAGE_FORMAT = int(_PROTOCOL["page_format"])     # the active project default format
+PAGE_FORMAT = int(_PROTOCOL["page_format"])
 PAGE_FORMATS = {
     int(k): {
         "pages_per_float": int(v["pages_per_float"]),
@@ -61,11 +47,11 @@ PAGE_FORMATS = {
     }
     for k, v in _PROTOCOL["page_formats"].items()
 }
-PAGE_FORMAT_DEFAULT = 2      # format used when a charset/atlas/install does not pass an explicit format.
+PAGE_FORMAT_DEFAULT = 2
 
 
 class PageFormatError(ValueError):
-    """A page format is unknown, or two components disagree about which one is in use."""
+    """Unknown or mismatched page format."""
 
 
 def check_format(fmt: int) -> int:
@@ -104,8 +90,7 @@ def page_param_count(sync_params: int, fmt: int = PAGE_FORMAT_DEFAULT) -> int:
 
 
 def infer_format_from_param_counts(sync_params: int, page_params: int) -> int | None:
-    """Which page format produces exactly ``page_params`` PageSync floats for ``sync_params`` CharSync floats?
-    None if neither does. Distinguishable for every legal sync size because ceil(M/2) < M for M >= 2."""
+    """Infer page format from CharSync and PageSync parameter counts, or None if neither matches."""
     for fmt in sorted(PAGE_FORMATS):
         if page_param_count(sync_params, fmt) == page_params:
             return fmt
@@ -142,7 +127,7 @@ def validate() -> None:
     if PAGE_FORMATS[3]["pages_per_float"] != 1:
         raise ValueError("format 3 is one page per synced float")
     for fmt, f in PAGE_FORMATS.items():
-        if f["bits_per_slot"] != 8 + 8 // f["pages_per_float"]:      # 8 char bits + this slot's share of a page float
+        if f["bits_per_slot"] != 8 + 8 // f["pages_per_float"]:      # 8 char bits + page float share
             raise ValueError(f"format {fmt}: bits_per_slot inconsistent with pages_per_float")
 
 

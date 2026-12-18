@@ -1,22 +1,7 @@
-"""
-Preview of what the paged shader will draw, WITHOUT Unity.
-numpy port of the fragment (and box-extent vertex) math in KF_AvatarTextShaderPaged.shader, fed by the real client encode
-path (text -> layout -> encode_group -> VRChat quantisation -> animator value 127*p -> shader decode -> atlas sample).
+"""Offline preview renderer matching KF_AvatarTextShaderPaged.shader.
 
-  python preview_layout.py charset.json atlas/ "Hello 你好\n第二行" [out.png] [options]
-
-The page format (2 = base-15 pairs, 3 = one page per slot) is read from charset.json, exactly like the client does; there
-is no flag for it. In format 3 the atlas has up to 254 pages and pages are looked up numerically (page_000.png ...).
-
-options (mirror the material properties of the same name):
-  --aspect 3.0        quad width / height in the world (KAT installs a 0.5 x 0.1667 quad = 3.0)
-  --no-box            _BoxEnabled = 0        --no-shrink   _ShrinkToFit = 0
-  --anchor-x 0.5      --anchor-y 0           --scale 1      --padding 0.5     --border 0.14     --radius 0.5
-  --weight 0          _Weight: glyph thickness (-0.15 thinner .. +0.15 bolder)
-  --outline-width 0   _OutlineWidth: extra visible SDF outline (0 .. 0.3; default off)
-  --tail 1            _Tail: speech-bubble mode (0 = off, 1 = full size). Pins the box to the tail side + bottom
-  --tail-side 1       _TailSide on the physical quad (0 = uv.x 0 end, 1 = uv.x 1 end)
-  --flip              draw as seen from behind / in a mirror (anchors and tail side mirror with the drawing)
+Usage:
+  python preview_layout.py charset.json atlas/ "Hello 你好\\n第二行" [out.png] [options]
 """
 import argparse
 import glob
@@ -89,7 +74,6 @@ for p in range(c.pointer_count):
 
 
 def page_of(slot_idx):
-    """Page number of a slot (scalar or array), decoded the way the shader's ReadSlot does for this format."""
     if FMT == 3:
         return dec(pages[slot_idx])
     pair = dec(pages[slot_idx >> 1])
@@ -97,7 +81,7 @@ def page_of(slot_idx):
 
 
 def _page_files(folder):
-    """page_<n>.png sorted NUMERICALLY (an alphabetical sort puts page_100 before page_11 when names are not padded)."""
+    """Return page_<n>.png paths sorted numerically."""
     import re
     found = {}
     for f in glob.glob(f"{folder}/page_*.png"):
@@ -110,7 +94,7 @@ def _page_files(folder):
 
 
 def _color_files(folder):
-    """The emoji pages, color_page_<n>.png, in numeric order."""
+    """Return color_page_<n>.png paths sorted numerically."""
     import re
     found = {}
     for f in glob.glob(f"{folder}/color_page_*.png"):
@@ -146,7 +130,6 @@ def sample_color(i, u, v):
 
 
 def get_page(i):
-    """Load an atlas page on first use: a 254-page format-3 atlas is ~1 GB as float32, but a preview touches a handful."""
     if i not in _atlas_cache:
         _atlas_cache[i] = np.asarray(Image.open(_files[i]), dtype=np.float32) / 255
     return _atlas_cache[i]
@@ -187,8 +170,7 @@ TAIL_W = 1.6 # tail base width in slot widths at _Tail = 1
 
 
 def layout(px, py):
-    """-> g (slot-grid coords), Q (box space), box size, pad, scale, origin."""
-    uvx = (px + 0.5) / W; uvy = 1 - (py + 0.5) / H          # uv.y up
+    uvx = (px + 0.5) / W; uvy = 1 - (py + 0.5) / H
     if args.flip: uvx = 1 - uvx
     P = np.stack([uvx * aspect, 1 - uvy], -1)
     used = (np.array([last_col, last_row]) + 1.0) if (not args.no_shrink and has_text) else grid
@@ -231,7 +213,6 @@ def slot_sd(g):
         pg = int(pg)
         sel = (page == pg) & ~blank
         if cs.has_color and cs.color_first_page <= pg < cs.color_first_page + cs.color_page_count:
-            # an emoji page: read the RGBA as it is, in the same cell layout as a wide page (what the shader's isColor path does)
             rgba[sel] = sample_color(pg - cs.color_first_page, ux[sel], 1 - uy[sel])
             is_color |= sel
             continue

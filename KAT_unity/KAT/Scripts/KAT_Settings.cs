@@ -1,6 +1,5 @@
 /*
 Copyright 2023 KillFrenzy / Evan Tran
-Copyright 2026 Protaocol
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the “Software”), to deal
@@ -41,8 +40,7 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public readonly string ParamSpeed = "KAT_Speed";
 		public readonly string ParamStyle = "KAT_Style";
 
-		// The Advanced menu (a submenu inside "KAT Text"). All of these are local-only, so they cost no synced bits, and each one has
-		// its own tiny animator layer. That way they never fight the anchor or style layers over the same property.
+		// Advanced submenu inside "KAT Text" (local-only, one animator layer each).
 		public readonly string ParamAdvPrefix = "KAT_Adv_";
 		public readonly string ParamAdvBillboard = "KAT_Adv_Billboard";   // Int: 0 = auto (the head anchor decides), 1 = always face the viewer, 2 = never
 		public readonly string ParamAdvGrow = "KAT_Adv_Grow";             // Bool, default on:  _GrowEnabled
@@ -54,18 +52,16 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public const float AdvSizeDefault = 1.0f;                        // radial 0.5
 		public const float AdvSizeMax = 2.5f;                            // radial 1.0
 
-		// Board controls: hold the board in a hand, drop it in the world, or drop it so it follows you. One synced int; KAT_Board.cs
-		// explains how it all works.
+		// Board controls (hold/drop/follow). One synced int, built by KAT_Board.cs.
 		public readonly string ParamBoardPrefix = "KAT_Board_";
 		public readonly string ParamBoardMode = "KAT_Board_Mode";         // Int, synced: 0 dock, 1 hold left, 2 hold right, 3 drop in world, 4 drop and follow
 		public const int BoardModeDock = 0, BoardModeHoldLeft = 1, BoardModeHoldRight = 2, BoardModeWorld = 3, BoardModeFollow = 4;
 		public readonly string BoardHandLeftName = "KAT_Board_HandL";
 		public readonly string BoardHandRightName = "KAT_Board_HandR";
 		public readonly string BoardFollowName = "KAT_Board_Follow";
-		// The anchors, the follow target and their constraints live in this object, under KillFrenzyAvatarText (so they go away with it), not on the avatar root.
+		// Lives under KillFrenzyAvatarText so removing KAT cleans up the targets too.
 		public readonly string BoardTargetsName = "KAT_Board_Targets";
-		// The hand targets are two objects each: a "point" just past the knuckles (under the hand bone) and an "anchor" under the avatar
-		// root that a position constraint pulls to that point. The anchor keeps the root's facing, so the board never takes the wrist's twist.
+		// Hand target = point under hand bone + anchor pulled to it, keeping root facing (no wrist twist).
 		public readonly string BoardHandLeftPointName = "KAT_Board_HandL_Point";
 		public readonly string BoardHandRightPointName = "KAT_Board_HandR_Point";
 		public readonly string HeadAttachmentPointName = "KAT_Head_AttachmentPoint";
@@ -80,7 +76,7 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public const int ConstraintSourceHeadTop = 3;
 
 		public readonly string ParamKeyboardPrefix = "KAT_Keyboard";
-		// Local, saved bool (Advanced menu): where the keyboard stays once it is placed. false = frozen in the world, true = stays where it is relative to the avatar.
+		// Keyboard follow mode (local, saved): false = world-frozen, true = follows avatar.
 		public readonly string ParamKeyboardFollow = "KAT_Keyboard_Follow";
 		public readonly string ParamKeyboardPressed = "KAT_KeyboardPressed";
 		public readonly string ParamKeyboardShift = "KAT_KeyboardShift";
@@ -97,8 +93,8 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public readonly string ParamKeyboardPressedPageDown = "KAT_KeyboardPressedPgDn";
 
 		// Local helper parameters of the keyboard. None of them is synced.
-		// Key scan (animated animator parameters, none of them synced). A Direct blend tree over the 128 KAT_KeyboardPressed{n} floats writes these, so the typing
-		// states don't need one copy per key: KeyDown = how many glyph keys are down, KeyCode = the slot of the key that is down (0..127),
+		// Local key-scan params written by a Direct blend tree over KAT_KeyboardPressed{n}.
+		// KeyDown = pressed count, KeyCode = active slot (0..127).
 		// KeyHighlight = what KAT_KeyboardHighlight should show for it.
 		public readonly string ParamKeyboardKeyDown = "KAT_KeyboardKeyDown";
 		public readonly string ParamKeyboardKeyCode = "KAT_KeyboardKeyCode";
@@ -110,7 +106,7 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public readonly string ParamKeyboardPageNorm = "KAT_KeyboardPageNorm";     // float: keyboard page / last keyboard page, drives the live key legends
 		public readonly string KeyboardLayoutPath = "KillFrenzyAvatarKeyboard/ConstraintWorld/ConstraintChild/Keyboard/Layout";
 
-		// Ids the highlight map uses (the glyph keys are 0..63). Must match tools/gen_keyboard.py.
+		// Highlight IDs (glyph keys are 0..63). Keep in sync with tools/gen_keyboard.py.
 		public readonly int KeyboardKeyClear = 64;
 		public readonly int KeyboardKeyBackspace = 65;
 		public readonly int KeyboardKeyShiftL = 66;
@@ -119,16 +115,15 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public readonly int KeyboardKeyPageUp = 69;
 		public readonly int KeyboardKeyPageDown = 70;
 
-		// The keyboard types the 128 slots of one "keyboard page" at a time: the lower half (slots 64..127) by default, the top half (0..63) while Shift is
-		// held. Slot 253 is never typed: it is the value Backspace puts on the sync channels to mean "leave this slot alone" (the old 97 clashed
-		// with a real glyph). Slot 254 is the FOLLOW marker, which the keyboard writes itself after a wide glyph.
+		// Keyboard types one 128-slot half-page at a time: 64..127 normally, 0..63 with Shift.
+		// Slot 253 = Backspace hold/skip (was 97, which collided with a glyph). 254 = FOLLOW marker.
 		public const int KeyboardHoldSlot = 253;
 		public const int KeyboardFollowSlot = 254;
 		public const int KeyboardPageHoldSymbol = 254;      // page channels: no real page or page pair has this value (format 2 tops out at 224, format 3 at 253)
 		public readonly float KeyboardBackspaceMode = (KeyboardHoldSlot - 255f) / 127f;
 		public readonly float KeyboardPageHold = (KeyboardPageHoldSymbol - 255f) / 127f;
 
-		// Two contact sets of 64 receivers each share the same 64 physical keys: parameter KAT_KeyboardPressed{n} is "glyph slot n of the keyboard page".
+		// Two 64-receiver sets share the 64 physical keys (KAT_KeyboardPressed{n} = slot n).
 		public readonly int KeyboardKeysCount = 128;
 
 		public readonly string CharacterAnimationFolder = "KAT_CharAnimations/";
@@ -146,7 +141,7 @@ namespace KillFrenzy.AvatarTextTools.Settings
 		public readonly int PageFormat = PageFormat2;
 		public readonly int PointerCount;
 		public readonly int SlotCount;
-		// The KAT Text menu (anchor, style, roll speed) is always installed now. The field stays so older code that reads it still compiles.
+		// Always installed now; kept for compat.
 		public readonly bool InstallStyleSpeedControls = true;
 		public readonly bool InstallAdvancedMenu;
 		public readonly bool InstallBoardControls;   // VRChat only, and it needs VRC constraints (SDK 3.5+)

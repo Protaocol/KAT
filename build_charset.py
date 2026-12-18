@@ -1,46 +1,8 @@
-"""
-Build charset.json for the paged KAT client, atlas tool and shader.
+"""Build charset.json from a frequency list or text corpus.
 
+Examples:
   python build_charset.py --freq my_freq_list.txt --count 3000 -o charset.json
   python build_charset.py --corpus novels.txt chat_logs.txt --count 3000 -o charset.json
-
-Where the ranked characters come from (pick one):
-  --freq    file whose matching characters are already in frequency order (first occurrence wins).
-            One char per line, "char<TAB>count", "rank char count", or one long string all work.
-  --corpus  plain-text files; characters are counted and ranked for you and a coverage curve is printed,
-            so you can choose --count from data instead of guessing.
-
-Which characters count as rankable (default: CJK ideographs):
-  --pattern REGEX     e.g. Hangul  "[\\uac00-\\ud7a3]"   kana+kanji  "[\\u3040-\\u30ff\\u4e00-\\u9fff]"
-                      Cyrillic "[\\u0400-\\u04ff]"
-
-Page format (--format 2|3, default 2)
-  2  pages 1..14,  max 3570 wide glyphs  (default; what every existing avatar uses)
-  3  pages 1..253, max 64515 wide glyphs (opt-in: one page number per synced float; the avatar must be built with the
-     installer's "Unpacked page format (format 3)" checkbox). --count is bounded by the chosen format.
-  The format is written into charset.json; every other tool reads it from there.
-
-Emoji (optional, shown in full colour; see kat_emoji.py)
-  --emoji "😭😂❤️"     emoji to include, typed right here
-  --emoji-dir DIR      folder of images; the file name is the shortcode, so DIR/sob.png lets people type :sob:
-  Emoji live on their own pages after the wide text pages, and those pages count towards the page limit: in format 2 the wide
-  text pages plus the emoji pages have to fit in 14 (a page holds 255 glyphs). So one emoji page costs you 255 wide characters.
-  The tool reserves the page for you and says how much to lower --count if the text no longer fits.
-  In the client, :sob: is 5 characters but becomes one glyph that takes two slots, like any wide glyph.
-
-Symbols (format 3)
-  When the format has loads of room left over after the ranked characters, the charset also gets a block of symbols: roman
-  numerals, circled numbers, arrows, math signs, shapes, box drawing and so on (see SYMBOLS). --symbols auto (the default) does
-  this in format 3 when at least SYMBOLS_MIN_FREE wide slots are still free; "on" always adds them, "off" never does.
-  Pass --symbols-font with your wide font and only the symbols that font can actually draw are added.
-
-Layout rules
-  narrow set (page 0, 1:2 cells, max 128)   ASCII 32..126 + euro + degree by default (--narrow to replace)
-  wide set (pages 1..N, square cells, max 3570 in format 2 / 64515 in format 3, each drawn over TWO slots)
-                      Chinese punctuation by default (--punct to replace, --punct "" for none)
-  Every ranked/--extra character is classified by Unicode East Asian Width: Wide/Fullwidth -> wide set,
-  everything else (Latin, Cyrillic, Greek, ...) -> narrow set. --punct chars are always wide, --narrow always narrow.
-  Most frequent characters land on the earliest wide pages.
 """
 
 import argparse
@@ -64,8 +26,7 @@ def _span(first: int, last: int) -> str:
     return "".join(chr(c) for c in range(first, last + 1))
 
 
-# Extra symbols for charsets with space to spare (format 3). They're always put in the wide set, even though some of them
-# are "ambiguous width" in Unicode, because in a CJK font they're drawn full width anyway.
+# Extra wide symbols added when capacity permits (treated as wide even if Unicode EAW is Ambiguous).
 SYMBOLS = (
     _span(0x2160, 0x217F)                 # roman numerals  Ⅰ Ⅱ Ⅲ ... ⅰ ⅱ ⅲ ...
     + _span(0x2460, 0x249B)               # circled, bracketed and dotted numbers  ① ⑴ ⒈
@@ -91,12 +52,9 @@ def build_sets(ranked: list[str], count: int | None = None, extra: str = "",
                punct: str = WIDE_PUNCT, narrow_base: str = NARROW_BASE,
                page_format: int = PAGE_FORMAT_DEFAULT, reserved_pages: int = 0,
                symbols: str = "auto", symbol_ok=None, exclude: str = "") -> tuple[str, str]:
-    """Returns (narrow, wide) as strings of glyphs. `count` caps how many of the ranked characters get added.
-    Room is 3570 wide glyphs in format 2 and 64515 in format 3. `reserved_pages` wide pages are kept free for emoji pages,
-    since those use page numbers too. `symbols` is "auto" / "on" / "off" (see SYMBOLS); `symbol_ok(ch)` can veto a symbol, and
-    anything in `exclude` (say, the emoji) is never added as text."""
+    """Partition characters into ``(narrow, wide)`` glyph strings within page-format limits."""
     check_format(page_format)
-    exclude = set(exclude)                       # emoji beat plain text glyphs: a text copy of one is simply dropped
+    exclude = set(exclude)                       # emoji replace plain text copies of the same codepoint
     ranked = [c for c in ranked if c not in exclude]
     extra = "".join(c for c in extra if c not in exclude)
     punct = "".join(c for c in punct if c not in exclude)
@@ -145,7 +103,6 @@ def build_sets(ranked: list[str], count: int | None = None, extra: str = "",
 
 
 def _usable_glyph(ch: str) -> bool:
-    """Characters worth putting in a text box: printable, not a combining mark / control / private-use / odd whitespace."""
     if ch == " ":
         return True
     if ch in ("\ufffd", "\ufffe", "\uffff", "\u303f"):
@@ -154,7 +111,6 @@ def _usable_glyph(ch: str) -> bool:
 
 
 def _fill_priority(cp: int) -> int:
-    """Which font glyphs are added first when the charset has spare room (lower = earlier)."""
     if 0x3000 <= cp <= 0x303F or 0xFF00 <= cp <= 0xFFEF or 0x2000 <= cp <= 0x2BFF:
         return 0                     # punctuation, symbols, arrows, box drawing, fullwidth forms
     if 0x3040 <= cp <= 0x30FF or 0x31F0 <= cp <= 0x31FF:
@@ -170,15 +126,7 @@ def _fill_priority(cp: int) -> int:
 
 def extend_with_font(narrow: str, wide: str, wide_font_cps, narrow_font_cps,
                      page_format: int = PAGE_FORMAT_DEFAULT) -> tuple[str, str, dict]:
-    """
-    Fill the spare room of an existing charset with every glyph the fonts can draw.
-
-    wide_font_cps / narrow_font_cps: sets of code points the wide font / narrow font contain (a wide glyph needs the
-    wide font, a narrow one the narrow font; they may be the same font). Existing glyphs keep their current positions
-    because position is glyph identity; new glyphs are appended, most useful scripts
-    first (see _fill_priority). Stops when the narrow page (128) or the wide pages (per page format) are full.
-    Returns (narrow, wide, report).
-    """
+    """Append additional glyphs supported by the font(s) up to format capacity, preserving existing indices."""
     have = set(narrow) | set(wide)
     cand_wide, cand_narrow = [], []
     for cp in sorted(set(wide_font_cps) | set(narrow_font_cps), key=lambda c: (_fill_priority(c), c)):
@@ -227,13 +175,11 @@ def print_curve(counts: Counter) -> None:
             print(f"  top {k:>4}: {sum(ordered[:k]) / total:7.3%} coverage")
 
 
-# VRChat's PC "Texture Memory" performance-rank thresholds (MB, whole avatar; VRChat 2023.1.2 release notes and
-# creators.vrchat.com). An atlas is only part of an avatar's textures: these are what its share should be judged against.
+# VRChat PC Texture Memory rank thresholds (MB, whole avatar).
 VRAM_RANKS_MB = (("Excellent", 40), ("Good", 75), ("Medium", 110), ("Poor", 150))
 
 
 def vram_rank(mb: float) -> str:
-    """Performance rank an avatar would land in on texture memory ALONE if this were all it had."""
     for name, limit in VRAM_RANKS_MB:
         if mb <= limit:
             return name
@@ -241,14 +187,13 @@ def vram_rank(mb: float) -> str:
 
 
 def vram_mb(pages: int, cell: int, bytes_per_texel: float, mips: bool = True) -> float:
-    """VRAM of ``pages`` atlas slices of (16*cell)^2 texels; the mip chain adds a third."""
+    """Estimated VRAM in MB for ``pages`` slices of ``(16 * cell)^2`` texels."""
     side = 16 * cell
     return pages * side * side * bytes_per_texel * (4 / 3 if mips else 1) / 1024 / 1024
 
 
 def print_vram(pages: int, cells=(32, 48, 64, 96), header: str = "") -> None:
-    """Print the ACTUAL texture cost of ``pages`` atlas pages (page 0 included), per cell size and encoding, and the
-    VRChat texture-memory rank that cost would put an avatar in by itself. R8 = 1 byte/texel, BC4 = 0.5, +1/3 mips."""
+    """Print estimated Texture2DArray VRAM usage and VRChat texture-memory rank per cell size."""
     if header:
         print(header)
     print(f"  atlas VRAM for {pages} page(s) (Texture2DArray, with mips); PC rank limits: "

@@ -9,18 +9,9 @@ from opencc import OpenCC
 from wordfreq import zipf_frequency
 
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
-# wordfreq Zipf scale: ~7 extremely common, ~3 "uncommon but encountered", ~2 rare.
-# 3.0 is deliberately conservative: it strips archaic/obscure material without
-# reducing Chinese to only HSK-level characters.
+# Zipf frequency floor for CJK characters (wordfreq scale).
 DEFAULT_CJK_MIN_ZIPF = 3.0
 
-
-# Common Chinese punctuation/typography. Deliberately NOT the whole U+3000-U+303F block,
-# which also holds symbols you don't want in a practical Chinese font.
 CHINESE_PUNCTUATION = set(
     """
     ，。；：？！、·…
@@ -33,11 +24,9 @@ CHINESE_PUNCTUATION = set(
     〃々〆〇
     ※
     nbsp
-    """.replace("nbsp", "")  # keep the literal list readable
+    """.replace("nbsp", "")
 )
 
-# Symbols that show up in ordinary Chinese/technical text. NOT an exhaustive symbol set --
-# emoji and decorative Unicode symbols are intentionally left out.
 COMMON_SYMBOLS = set(
     """
     ° ℃ ℉
@@ -60,117 +49,48 @@ COMMON_SYMBOLS = set(
     """
 )
 
-# Symbols that are technically Unicode symbols but common enough to keep.
 COMMON_MISC_SYMBOLS = set(
     """
     @ # % & + - * / \\ = _ ^ | ~ ` !
     """.replace(" ", "").replace("\n", "")
 )
 
-# Fullwidth ASCII block (！ ～ Ａ-Ｚ ａ-ｚ ０-９ ...): happens when a Chinese IME
-# is in fullwidth mode, so keep it rather than filtering it away.
 FULLWIDTH_START = 0xFF01
 FULLWIDTH_END = 0xFF5E
-
-# U+3000 IDEOGRAPHIC SPACE
 IDEOGRAPHIC_SPACE = "\u3000"
 
 
-# ---------------------------------------------------------------------------
-# Character classification
-# ---------------------------------------------------------------------------
-
 def is_ascii_printable(ch: str) -> bool:
-    """Keep normal ASCII keyboard characters."""
     cp = ord(ch)
     return 0x20 <= cp <= 0x7E
 
 
 def is_fullwidth_ascii(ch: str) -> bool:
-    """Keep fullwidth forms of ASCII keyboard characters."""
     cp = ord(ch)
     return FULLWIDTH_START <= cp <= FULLWIDTH_END
 
 
 def is_latin(ch: str) -> bool:
-    """
-    Keep Latin-script characters, including accented/precomposed forms.
-
-    Looking at the Unicode name rather than a fixed codepoint range avoids
-    accidentally deleting Latin Extended-A/B/etc.
-    """
-    name = unicodedata.name(ch, "")
-    return "LATIN" in name
+    return "LATIN" in unicodedata.name(ch, "")
 
 
 def is_cjk_unified_ideograph(ch: str) -> bool:
-    """
-    Accept the basic CJK Unified Ideographs range.
-
-    We intentionally do NOT automatically preserve CJK Compatibility
-    Ideographs or the huge Extension B-F ranges because those are where
-    enormous quantities of rare/archaic characters live.
-
-    Extension A is optionally accepted below.
-    """
-    # Basic CJK Unified Ideographs plus Extension A (which holds some genuinely useful
-    # regional/slang characters; they still have to pass the frequency filter later).
-    # CJK Compatibility Ideographs and Extensions B-F are excluded on purpose: that's
-    # where the rare/archaic bulk lives.
+    """True for CJK Unified Ideographs BMP and Extension A (excludes Compatibility and Extensions B-F)."""
     cp = ord(ch)
-
-    # CJK Unified Ideographs
-    if 0x4E00 <= cp <= 0x9FFF:
-        return True
-
-    # CJK Unified Ideographs Extension A
-    if 0x3400 <= cp <= 0x4DBF:
-        return True
-
-    return False
+    return (0x4E00 <= cp <= 0x9FFF) or (0x3400 <= cp <= 0x4DBF)
 
 
 def is_bad_control_or_format(ch: str) -> bool:
-    """
-    Remove invisible control/format characters which are not actual glyphs.
-
-    We intentionally allow normal whitespace separately.
-    """
-    # Cc = control, Cf = format (zero-width joiner, bidi marks, variation selectors, ...).
-    # Plain whitespace is handled separately by the output routine.
     return unicodedata.category(ch) in {"Cc", "Cf"}
 
 
 def is_allowed_non_cjk(ch: str) -> bool:
-    """Characters which should survive regardless of Chinese frequency."""
-    if is_ascii_printable(ch):
+    if is_ascii_printable(ch) or is_fullwidth_ascii(ch) or is_latin(ch):
         return True
-
-    if is_fullwidth_ascii(ch):
+    if ch in CHINESE_PUNCTUATION or ch in COMMON_SYMBOLS or ch in COMMON_MISC_SYMBOLS:
         return True
+    return ch == IDEOGRAPHIC_SPACE
 
-    if is_latin(ch):
-        return True
-
-    if ch in CHINESE_PUNCTUATION:
-        return True
-
-    if ch in COMMON_SYMBOLS:
-        return True
-
-    if ch in COMMON_MISC_SYMBOLS:
-        return True
-
-    if ch == IDEOGRAPHIC_SPACE:
-        return True
-
-    # Whitespace itself is dealt with separately by the output routine.
-    return False
-
-
-# ---------------------------------------------------------------------------
-# OpenCC handling
-# ---------------------------------------------------------------------------
 
 class GlyphFilter:
     def __init__(
@@ -188,21 +108,9 @@ class GlyphFilter:
         if keep_file is not None:
             self.load_keep_file(keep_file)
 
-        # Cache frequency checks because a large inventory may contain
-        # thousands of CJK characters.
         self.freq_cache: dict[str, float] = {}
 
     def load_keep_file(self, path: Path) -> None:
-        """
-        Load explicit characters to preserve.
-
-        Can be:
-            - one character per line
-            - or arbitrary Unicode text
-
-        Whitespace is ignored except that a literal IDEOGRAPHIC SPACE
-        can still be preserved through the normal rules.
-        """
         try:
             data = path.read_text(encoding="utf-8")
         except OSError as exc:
@@ -218,37 +126,21 @@ class GlyphFilter:
         return self.freq_cache[ch]
 
     def is_traditional_variant(self, ch: str) -> bool:
-        """True when OpenCC maps this character to a different (Simplified) form."""
         return self.cc.convert(ch) != ch
 
     def should_keep(self, ch: str) -> bool:
-        if ch in self.manual_keep:          # explicit user override wins
+        if ch in self.manual_keep:
             return True
-
-        # Reject obvious controls/format characters.
         if is_bad_control_or_format(ch):
             return False
-
-        # Normal keyboard / Latin / punctuation / symbols.
         if is_allowed_non_cjk(ch):
             return True
-
-        # CJK characters need additional filtering.
         if not is_cjk_unified_ideograph(ch):
             return False
-
-        # Traditional forms OpenCC can convert are redundant (input is already t2s).
         if self.is_traditional_variant(ch):
             return False
-
-        # Frequency filter: drops archaic / obscure / extension / junk glyphs,
-        # keeps common modern Chinese.
         return self.cjk_frequency(ch) >= self.cjk_min_zipf
 
-
-# ---------------------------------------------------------------------------
-# Input/output
-# ---------------------------------------------------------------------------
 
 def filter_glyphs(
     input_path: Path,
@@ -328,10 +220,7 @@ def filter_glyphs(
         kept.append(ch)
         stats["kept"] += 1
 
-    # Stable, deterministic output. CJK glyphs are deliberately frequency-ranked
-    # because build_charset.py consumes this file as a ranked source. Non-CJK
-    # characters are kept after the ranked CJK block in deterministic codepoint
-    # order. Ties use Unicode codepoint order so repeated runs remain identical.
+    # Sort frequency-ranked CJK ideographs first for build_charset.py, followed by non-CJK by codepoint.
     kept.sort(
         key=lambda ch: (
             0,
@@ -366,10 +255,6 @@ def filter_glyphs(
     print(f"CJK Zipf threshold:     {cjk_min_zipf}")
     print()
 
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
 
 def main() -> int:
     parser = argparse.ArgumentParser(

@@ -1,7 +1,5 @@
 /*
-The shader's debug material fields are never meant to ship: whatever value is left in a material gets baked into
-the upload. This covers the _DebugFill* controls used to inspect the atlas. Fields a given build of the shader does not
-have are simply skipped. These helpers zero them whenever the shader is (re)compiled and whenever KAT installs.
+These field are for debugging the shader, and directly controls the shader. Should be turned off on compile so the shipped boi wont do unexpected stuff
 */
 
 #if UNITY_EDITOR

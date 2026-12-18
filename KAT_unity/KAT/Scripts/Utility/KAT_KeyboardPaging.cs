@@ -25,13 +25,11 @@ namespace KillFrenzy.AvatarTextTools.Utility
 	{
 		private const string KeyboardMaterialPath = "KAT_Misc/KAT_Keyboard";
 
-		// atlasPages = every page of the glyph atlas, emoji pages included. 0 or 1 means there is only page 0.
 		public static int KeyboardPageCount(int atlasPages)
 		{
 			return atlasPages > 1 ? 1 + 2 * (atlasPages - 1) : 1;
 		}
 
-		// Two clips that set material._KeyKp to 0 and to the last keyboard page. A 1D blend tree between them, driven by page / last page, gives every page in between.
 		public static AnimationClip[] BuildLegendClips(KatSettings settings, int keyboardPages)
 		{
 			if (keyboardPages < 2) return null;
@@ -46,7 +44,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return clips;
 		}
 
-		// Gives the keyboard's material the same glyph atlas as the text material, and turns the live legends on. Without an atlas the keys stay blank.
+		// Gives the keyboard's material the same glyph atlas as the text material
 		public static void SyncMaterial(Material textMaterial)
 		{
 			Material keyboard = Resources.Load<Material>(KeyboardMaterialPath);

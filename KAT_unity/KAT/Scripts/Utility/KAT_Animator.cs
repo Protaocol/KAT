@@ -1,6 +1,5 @@
 /*
 Copyright 2023 KillFrenzy / Evan Tran
-Copyright 2026 Protaocol
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the “Software”), to deal
@@ -155,7 +154,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				if (animations.headScaleClean != null) {
 					controller.AddLayer(CreateHeadScaleLayer(controller, settings, animations));
 				}
-				// These go after the anchor and style layers on purpose: when two layers write the same property, the later one wins.
 				if (settings.InstallAdvancedMenu) {
 					KatAdvancedClips advanced = KatPagedClips.GetAdvancedClips(settings);
 					controller.AddLayer(CreateAdvancedIntLayer(controller, settings, settings.ParamAdvBillboard,
@@ -165,7 +163,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					controller.AddLayer(CreateAdvancedBoolLayer(controller, settings, settings.ParamAdvShrink, advanced.shrinkOff, advanced.shrinkOn, true));
 					controller.AddLayer(CreateAdvancedBoolLayer(controller, settings, settings.ParamAdvBold, advanced.boldOff, advanced.boldOn, false));
 					controller.AddLayer(CreateAdvancedSizeLayer(controller, settings, advanced));
-					// After the keyboard layers on purpose: it overrides the world-freeze switch their clips set.
 					if (settings.InstallKeyboard) {
 						AnimationClip keyboardWorld, keyboardFollow;
 						KatKeyboardAnchor.GetClips(settings, out keyboardWorld, out keyboardFollow);
@@ -188,7 +185,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					Debug.LogError("KAT WD-On persistent-memory installation failed.");
 					return false;
 				}
-				// The main keyboard layer has "empty" states that only work with WD off; give them clips that hold the keyboard's own values.
 				if (settings.InstallKeyboard && !KatKeyboardWdOn.Apply(controller, settings, animations)) {
 					Debug.LogError("KAT WD-On keyboard installation failed.");
 					return false;
@@ -230,7 +226,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					layer.name.StartsWith(settings.ParamAdvPrefix) ||
 					layer.name.StartsWith(settings.ParamBoardPrefix)
 				) {
-					// Non-WD-On layers own their top-level trees; WD-On layers are swept by name prefix below.
 					if (!layer.name.StartsWith(KatWdOnPersistence.LayerPrefix)) {
 						foreach (ChildAnimatorState childState in layer.stateMachine.states) {
 							if (childState.state.motion != null && childState.state.motion is BlendTree) {
@@ -392,13 +387,8 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return layer;
 		}
 
-		private const string KeyboardTextLayerName = "KAT_TextOnKeyboard";   // deliberately not a KAT_Keyboard* name: it must stay write defaults off, see below
+		private const string KeyboardTextLayerName = "KAT_TextOnKeyboard";
 
-		// The Text constraint has one source per anchor and the keyboard's attachment point is the LAST one: index 4 with the head anchors, 1 without. The keyboard clips
-		// (KAT_Keyboard_Enable and friends) were made for the old two-source layout and set sources 0 and 1, so with the head anchors they pulled the text towards the
-		// head-left anchor and the keyboard source was never given any weight; the anchor layer overrides them anyway. This layer goes after the anchor layer, finds the
-		// keyboard source by name and, while the keyboard is on, puts all the weight on it. It leaves the other weights alone when the keyboard is off (write defaults
-		// off on purpose, even in WD-on builds), so the anchor layer's weights stand.
 		private static AnimatorControllerLayer CreateKeyboardTextSourceLayer(AnimatorController controller, KatSettings settings, KatAnimations animations, Transform avatarRoot)
 		{
 			Transform constraintTransform = avatarRoot != null ? avatarRoot.Find(KatPagedClips.ConstraintPath) : null;
@@ -493,9 +483,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return layer;
 		}
 
-		// Advanced menu, on/off toggle: two states, and each one holds a clip that sets the value outright. That way it works the
-		// same with write defaults on or off, and never depends on what some other layer did. It only touches properties that no
-		// other KAT layer animates.
 		private static AnimatorControllerLayer CreateAdvancedBoolLayer(AnimatorController controller, KatSettings settings, string parameter,
 			AnimationClip offClip, AnimationClip onClip, bool defaultOn)
 		{
@@ -508,7 +495,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			stateMachine.name = layer.name;
 			AssetDatabase.AddObjectToAsset(stateMachine, AssetDatabase.GetAssetPath(controller));
 
-			// The first state added becomes the default state, so the one that matches the shader's default goes first.
+			// First state = default, so match the shader default.
 			AnimatorState first = CreateState(stateMachine, defaultOn ? "On" : "Off", new Vector3(300f, 200f, 0f), defaultOn ? onClip : offClip);
 			AnimatorState second = CreateState(stateMachine, defaultOn ? "Off" : "On", new Vector3(300f, 300f, 0f), defaultOn ? offClip : onClip);
 			AnimatorState onState = defaultOn ? first : second;
@@ -521,7 +508,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return layer;
 		}
 
-		// Advanced menu, pick-one selector: one state per value (0, 1, 2...), each with its own clip.
 		private static AnimatorControllerLayer CreateAdvancedIntLayer(AnimatorController controller, KatSettings settings, string parameter, AnimationClip[] clipsByValue)
 		{
 			AnimatorControllerLayer layer = new AnimatorControllerLayer();
@@ -535,15 +521,13 @@ namespace KillFrenzy.AvatarTextTools.Utility
 
 			for (int value = 0; value < clipsByValue.Length; value++) {
 				AnimatorState state = CreateState(stateMachine, "Value " + value.ToString(), new Vector3(300f, 200f + 100f * value, 0f), clipsByValue[value]);
-				// From Any State, so every value can be reached from anywhere. The first state added (value 0) is the default.
+				// Any State transitions; value 0 is default.
 				AnimatorStateTransition transition = CreateTransition(stateMachine, state);
 				transition.AddCondition(AnimatorConditionMode.Equals, value, parameter);
 			}
 			return layer;
 		}
 
-		// Advanced menu, board size radial: a 1D blend tree over KAT_Adv_Size (0 to 1) between three scale clips. The head-scale layer
-		// animates a different transform (the head pivot), so the two never write the same property.
 		private static AnimatorControllerLayer CreateAdvancedSizeLayer(AnimatorController controller, KatSettings settings, KatAdvancedClips advanced)
 		{
 			AnimatorControllerLayer layer = new AnimatorControllerLayer();
@@ -569,10 +553,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return layer;
 		}
 
-		// Board controls: one state per KAT_Board_Mode value. The transitions are spelled out one by one instead of using Any State,
-		// because an Any State transition would fire again every frame. Switching to "drop and follow" always goes through a short
-		// frozen prep state first: the VRC constraint only rebakes its offsets when it un-freezes, and that's what lets the board stay
-		// where you let go of it while still following you.
 		private static AnimatorControllerLayer CreateBoardLayer(AnimatorController controller, KatSettings settings, KatBoardClips clips)
 		{
 			AnimatorControllerLayer layer = new AnimatorControllerLayer();
@@ -585,8 +565,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			AssetDatabase.AddObjectToAsset(stateMachine, AssetDatabase.GetAssetPath(controller));
 
 			string parameter = settings.ParamBoardMode;
-			// Dock is created first, so it's the default state. Frozen states come in three kinds, by where the board was when it was frozen, because Freeze To World
-			// holds the pose of the frame it turns on in and the weights must not change in that frame (see KatBoard.BuildClips).
 			AnimatorState dock = CreateState(stateMachine, "Dock", new Vector3(300f, 200f, 0f), clips.dock);
 			AnimatorState holdL = CreateState(stateMachine, "Hold Left", new Vector3(300f, 300f, 0f), clips.holdLeft);
 			AnimatorState holdR = CreateState(stateMachine, "Hold Right", new Vector3(300f, 400f, 0f), clips.holdRight);
@@ -598,7 +576,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			AnimatorState prepL = CreateState(stateMachine, "Follow Prep (frozen, from left hand)", new Vector3(600f, 650f, 0f), clips.prepLeft);
 			AnimatorState prepR = CreateState(stateMachine, "Follow Prep (frozen, from right hand)", new Vector3(600f, 700f, 0f), clips.prepRight);
 			AnimatorState unfreeze = CreateState(stateMachine, "Unfreeze", new Vector3(900f, 300f, 0f), clips.unfreeze);
-			prep.speed = 1f;   // the preps run for as long as their clip, then move on to Drop Follow
+			prep.speed = 1f;
 			prepL.speed = 1f;
 			prepR.speed = 1f;
 			unfreeze.speed = 1f;   // one frame
@@ -618,7 +596,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			Go(follow, KatSettings.BoardModeDock, dock); Go(follow, KatSettings.BoardModeHoldLeft, holdL);
 			Go(follow, KatSettings.BoardModeHoldRight, holdR); Go(follow, KatSettings.BoardModeWorld, world);
 
-			// Frozen: to Follow it just goes on being frozen (the prep un-freezes into Follow); to anything that isn't frozen it un-freezes first
 			foreach (AnimatorState frozen in new[] { world, worldL, worldR }) {
 				Go(frozen, KatSettings.BoardModeDock, unfreeze); Go(frozen, KatSettings.BoardModeHoldLeft, unfreeze);
 				Go(frozen, KatSettings.BoardModeHoldRight, unfreeze); Go(frozen, KatSettings.BoardModeFollow, prep);
@@ -626,15 +603,14 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			foreach (AnimatorState frozen in new[] { prep, prepL, prepR }) {
 				Go(frozen, KatSettings.BoardModeDock, unfreeze); Go(frozen, KatSettings.BoardModeHoldLeft, unfreeze);
 				Go(frozen, KatSettings.BoardModeHoldRight, unfreeze); Go(frozen, KatSettings.BoardModeWorld, world);
-				AnimatorStateTransition finish = CreateTransition(frozen, follow);   // if the selection is still Follow, the prep finishes into Drop Follow
+				AnimatorStateTransition finish = CreateTransition(frozen, follow);
 				finish.hasExitTime = true;
 				finish.exitTime = 1f;
 				finish.duration = 0f;
 				finish.AddCondition(AnimatorConditionMode.Equals, KatSettings.BoardModeFollow, parameter);
 			}
 
-			// Un-frozen with nothing but the follow source weighted, one frame, then wherever it was going
-			AnimatorState[] targets = { dock, holdL, holdR, world, prep };   // indexed by mode
+			AnimatorState[] targets = { dock, holdL, holdR, world, prep };
 			for (int to = 0; to < targets.Length; to++) {
 				AnimatorStateTransition leave = CreateTransition(unfreeze, targets[to]);
 				leave.hasExitTime = true;
@@ -645,7 +621,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return layer;
 		}
 
-        // Only call this when animations.headScaleClean != null (i.e. an avatar head was actually found at install time)
+        // Only call when animations.headScaleClean != null.
 		private static AnimatorControllerLayer CreateHeadScaleLayer(AnimatorController controller, KatSettings settings, KatAnimations animations)
 		{
 			AnimatorControllerLayer layer = new AnimatorControllerLayer();
@@ -690,7 +666,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			AnimatorStateTransition transitionDisabled = CreateTransition(stateMachine, stateDisabled);
 			transitionDisabled.AddCondition(AnimatorConditionMode.Equals, 0, settings.ParamTextPointer);
 
-			// Standby state - waits for updates to the pointer
+			// Standby/idle state
 			AnimatorState stateStandby = CreateState(stateMachine, "StandBy", new Vector3(300f, 500f, 0f), animations.nothing);
 			AnimatorStateTransition transitionStandby = CreateTransition(stateDisabled, stateStandby);
 			transitionStandby.AddCondition(AnimatorConditionMode.NotEqual, 0, settings.ParamTextPointer);
@@ -700,7 +676,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				AnimatorStateTransition transitionDisabled2 = CreateTransition(stateMachine, stateDisabled);
 				transitionDisabled2.AddCondition(AnimatorConditionMode.Greater, settings.KeyboardBackspaceMode - 0.005f, backspaceChannel);
 				transitionDisabled2.AddCondition(AnimatorConditionMode.Less, settings.KeyboardBackspaceMode + 0.005f, backspaceChannel);
-				// Only the keyboard's own pointers (101..228) use the hold value. Without this, OSC text could never write the glyph that shares the value.
+
 				transitionDisabled2.AddCondition(AnimatorConditionMode.Greater, settings.PointerAltSyncOffset, settings.ParamTextPointer);
 				transitionDisabled2.AddCondition(AnimatorConditionMode.Less, settings.PointerAltSyncOffset + settings.TextLength + 1, settings.ParamTextPointer);
 
@@ -736,7 +712,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				transitionPointerStart.canTransitionToSelf = false;
 				transitionPointerStart.AddCondition(AnimatorConditionMode.Equals, pointerIndex, settings.ParamTextPointer);
 
-				// Create alternate transitions to point to a single character at a time (for in-game keyboard)
 				if (settings.InstallKeyboard && settings.PointerAltSyncOffset != 0) {
 					AnimatorStateTransition transitionAltStart = stateMachine.AddAnyStateTransition(statePointerChar);
 					transitionAltStart.duration = 0f;
@@ -788,7 +763,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 
 			bool keyboardAlt = settings.InstallKeyboard && settings.PointerAltSyncOffset != 0;
 			if (keyboardAlt) {
-				// The keyboard's Backspace puts a "hold" value on the page channel, meaning: don't touch this slot's page (same idea as the character layers)
 				AnimatorStateTransition transitionDisabled2 = CreateTransition(stateMachine, stateDisabled);
 				transitionDisabled2.AddCondition(AnimatorConditionMode.Greater, settings.KeyboardPageHold - 0.005f, syncParam);
 				transitionDisabled2.AddCondition(AnimatorConditionMode.Less, settings.KeyboardPageHold + 0.005f, syncParam);
@@ -824,7 +798,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				transitionPointerStart.canTransitionToSelf = false;
 				transitionPointerStart.AddCondition(AnimatorConditionMode.Equals, pointerIndex, settings.ParamTextPointer);
 
-				// The in-game keyboard writes one slot at a time, and the page of that slot lives in this cell (a pair of slots in format 2)
 				if (keyboardAlt) {
 					bool format3Cells = settings.PageFormat == KatSettings.PageFormat3;
 					int firstSlot = format3Cells ? pairIndex : pairIndex * 2;
@@ -881,7 +854,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				driver.parameters.Add(p);
 			}
 
-			// the same value on every character channel / page channel (only the slot the pointer is on takes it)
 			private static void KbChars(Driver driver, KatSettings settings, float value)
 			{
 				for (int j = 0; j < settings.SyncParamsSize; j++) KbSet(driver, settings.ParamTextSyncPrefix + j.ToString(), value);
@@ -897,14 +869,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				for (int j = 0; j < settings.GetPageSyncCount(); j++) KbCopy(driver, settings.ParamTextPageSyncPrefix + j.ToString(), source);
 			}
 
-			// The 128 glyph keys, folded into three numbers: KeyDown (1 while a key is held), KeyCode (which one) and KeyHighlight (which key to light up). The typing states
-			// read KeyCode instead of there being a copy of them for every key.
-			//
-			// This used to be a Direct blend tree animating those three parameters (animated animator parameters). That cannot work for KeyCode: a parameter driver's Copy
-			// reads the parameter's expression value, and an animated animator parameter only changes what the Animator sees (Lyuma's Av3 emulator lists them as separate
-			// values). The typing states' conditions saw the key go down, but their Copy of KeyCode into the character channels read a value that was never set, which is
-			// why only Space (constants, no Copy) ever typed. So here every key has one small state whose driver Sets the three numbers, and drivers do write the real value.
-			// It is the first key held that counts; a second key held at the same time is ignored until the first is let go.
 			private static AnimatorControllerLayer CreateKeyboardKeyScanLayer(AnimatorController controller, KatSettings settings, KatAnimations animations)
 			{
 				AnimatorControllerLayer layer = new AnimatorControllerLayer();
@@ -943,8 +907,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				return layer;
 			}
 
-			// KeyCode (0..127) into the character channels: a Copy that remaps the range. ConvertKeyToFloat is k/127 for k 0..127 and (k-255)/127 for 128..254,
-			// so bank 0 (slots 0..127) is 0..1 and bank 1 (slots 128..255) is -1..0, both linear in the key code.
 			private static void KbCharsFromKey(Driver driver, KatSettings settings, int bank)
 			{
 				for (int j = 0; j < settings.SyncParamsSize; j++) {
@@ -1087,11 +1049,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				KbSet(driverFix, settings.ParamKeyboardOdd, 0f);          // the next slot is slot 0 again
 				KbSet(driverFix, settings.ParamKeyboardLastWide, 0f);
 
-				// ------------------------------------------------------------------------------------------------------------------
-				// Keys. One contact set of 64 per half; parameter KAT_KeyboardPressed{i} is glyph slot i of the keyboard page (i < 64: the top half,
-				// shown while Shift is held; i >= 64: the lower half). The physical key is K = i for the top half and (i - 64) ^ 32 for the lower half,
-				// and K is what the highlight map and the live legends use. See KatKeyboardPaging / tools/gen_keyboard.py.
-				// ------------------------------------------------------------------------------------------------------------------
 				int atlasPages;
 				KatPagedBuilder.DetectAtlasPageFormat(out atlasPages);
 				int kpCount = KatKeyboardPaging.KeyboardPageCount(atlasPages);
@@ -1123,7 +1080,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					t.AddCondition(AnimatorConditionMode.Less, 0.5f, pressParam);
 				}
 
-				// Goes on by itself after a fraction of the state's one second clip. States are created with speed 0, so this one has to be given a speed.
 				void Next(AnimatorState source, AnimatorState target, float exitTime)
 				{
 					source.speed = 1f;
@@ -1133,8 +1089,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					t.duration = 0f;
 				}
 
-				// The glyph keys go through the key scan layer (CreateKeyboardKeyScanLayer): KeyDown says a key is down (the first one held counts; a second one is ignored until it's let go) and KeyCode
-				// says which. So there is one state of each kind below, not one per key.
 				AnimatorStateTransition PressKey(AnimatorState to)
 				{
 					AnimatorStateTransition t = CreateTransition(stateStandby, to);
@@ -1150,7 +1104,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					CreateTransition(source, stateStandby).AddCondition(AnimatorConditionMode.Less, 0.5f, settings.ParamKeyboardKeyDown);
 				}
 
-				// Wide glyphs: the lead half is typed by the key, the FOLLOW half by this shared state; after that it waits for the key to come up.
 				AnimatorState stateFollow = null;
 				AnimatorState statePad = null;
 				if (paged) {
@@ -1186,7 +1139,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					PressKey(s);
 					ReleaseKey(s);
 				} else {
-					// page 0: a narrow glyph. One state per parity so the keyboard knows whether the next slot is even or odd.
 					for (int parity = 0; parity < 2; parity++) {
 						Driver d;
 						AnimatorState s = NewState("Narrow" + (parity == 0 ? "E" : "O"), 600f, 100f + 60f * parity, out d);
@@ -1202,7 +1154,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 						ReleaseKey(s);
 					}
 
-					// a wide page: slots 0..127 (mode 1) or 128..254 (mode 2). Slots 253 and 254 are never typed: those are key codes 125 and 126 of bank 1.
 					for (int bank = 0; bank < 2; bank++) {
 						Driver d;
 						AnimatorState s = NewState("Wide" + bank, 700f + 150f * bank, 100f, out d);
@@ -1218,13 +1169,12 @@ namespace KillFrenzy.AvatarTextTools.Utility
 						Next(s, stateFollow, 0.05f);
 					}
 
-					// a wide glyph on an odd slot: put a blank in the odd slot first, then try again
 					AnimatorStateTransition pad = PressKey(statePad);
 					pad.AddCondition(AnimatorConditionMode.Greater, 0, settings.ParamKeyboardMode);
 					pad.AddCondition(AnimatorConditionMode.If, 0, settings.ParamKeyboardOdd);
 				}
 
-				// Space is always the blank glyph of page 0, whatever page the keyboard is on
+				// Space is always page 0 slot 0.
 				for (int parity = 0; parity < (paged ? 2 : 1); parity++) {
 					Driver d;
 					AnimatorState s = NewState("Space" + (paged ? (parity == 0 ? "E" : "O") : ""), 300f, 650f + 50f * parity, out d);
@@ -1254,8 +1204,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					Release(s, settings.ParamKeyboardPressedClear);
 				}
 
-				// Backspace. It removes one slot, or two if the last thing typed was a wide glyph (the keyboard only remembers that for one glyph; after a
-				// Backspace it guesses from the page it is on). The slot's page is left alone while it is erased (the page channels carry a "hold" value).
+				// Backspace
 				{
 					Driver dStartN, dEndN;
 					AnimatorState startN = NewState("KeyBackspaceStart", 0f, 600f, out dStartN);
@@ -1367,8 +1316,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				return layer;
 			}
 
-			// The page arrows. The keyboard is on "keyboard page" kp: 0 is page 0 (narrow); after that every wide atlas page is two keyboard pages of 128
-			// slots (kp 1 = page 1 slots 0..127, kp 2 = page 1 slots 128..254, kp 3 = page 2 ...). Up goes to the previous one, Down to the next, and both wrap.
 			private static AnimatorControllerLayer CreateKeyboardPageLayer(AnimatorController controller, KatSettings settings, int kpCount)
 			{
 				AnimatorControllerLayer layer = new AnimatorControllerLayer();
@@ -1427,7 +1374,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				return layer;
 			}
 
-			// Tells the keyboard shader which page to draw on the keys (material._KeyKp), from the page layer's normalised page number.
 			private static AnimatorControllerLayer CreateKeyboardLegendLayer(AnimatorController controller, KatSettings settings, int kpCount)
 			{
 				AnimationClip[] clips = KatKeyboardPaging.BuildLegendClips(settings, kpCount);
@@ -1621,7 +1567,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 
 		private static float ConvertKeyToFloat(int key)
 		{
-			// Must match symbol_to_float in kat_codec.py: symbols 0..255 map to k/127 with k in -127..127.
+			// Matches symbol_to_float in kat_codec.py (0..255 -> k/127).
 			float value = (float)key;
 			if (value > 127f) {
 				value = value - 255.0f;

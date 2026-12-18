@@ -1,38 +1,14 @@
-"""
-KAT wire codec + charset model.  Two page formats, chosen per charset / per avatar (see kat_protocol.py).
+"""KAT wire codec and charset model.
 
-GLYPH MODEL (both formats)
-  glyph index g = page * 255 + slot          (slot 0..254)
+Glyph index: g = page * 255 + slot (slot 0..254).
+  page 0:       narrow glyphs (1:2 cells, 16x8 grid, slots 0..127; slot 0 must be space, 254 is FOLLOW).
+  pages 1..N:   wide glyphs (1:1 cells, 16x16 grid), rendered across [lead][FOLLOW].
+  emoji pages:  RGBA pages right after the last wide text page, sharing the same [lead][FOLLOW] layout.
 
-  page 0        NARROW glyphs (ASCII etc). Atlas cells are 1:2 (w:h) = exactly one text slot.
-                Slots 0..127 are real cells (16 x 8 grid); slot 254 is the reserved FOLLOW marker.
-  pages 1..N    WIDE glyphs (hanzi + Chinese punctuation). Atlas cells are square (16 x 16 grid),
-                drawn across TWO adjacent text slots: [lead][FOLLOW].
-                format 2: pages 1..14  -> up to 14 * 255  = 3570  wide glyphs   (default)
-                format 3: pages 1..253 -> up to 253 * 255 = 64515 wide glyphs   (opt-in)
-
-  EMOJI pages (optional)  the pages right after the last wide text page. Same square cells and the same [lead][FOLLOW] pair of
-                slots as a wide glyph, but the pixels are RGBA instead of an SDF (atlas/color_page_XX.png, which Unity turns into
-                its own BC7 array). They use up page numbers like any other page, so in format 2 the wide text pages plus the
-                emoji pages have to fit in 14. charset.json describes them with "color", "emoji_aliases" and "color_sources".
-                The client swaps ":sob:" and multi-code-point emoji for a single glyph before it lays text out (expand_emoji).
-
-  Slot 0 of page 0 must be a space: an animator slot that was never written reads 0 -> blank.
-
-WIRE (one pointer write = M chars, M even)
-  KAT_CharSync0..M-1               one symbol each: the SLOT (0..254) of the glyph
-  format 2  KAT_PageSync0..M/2-1   one symbol per PAIR of slots: pa * 15 + pb   (pages 0..14)      12 bits/slot
-  format 3  KAT_PageSync0..M-1     one symbol per slot: the page number itself   (pages 0..253)    16 bits/slot
-  A wide glyph uses two slots (24 / 32 bits) but is a whole square hanzi.
-
-  The format is NOT negotiated on the wire. Both sides must be built for the same one; katosc.py verifies
-  this against the avatar's parameter layout and refuses to send if they disagree (see KatFormatMismatch).
-
-SYMBOLS
-  A synced float carries 8 bits but only 255 distinct values (-127..127)/127.
-  symbol s (0..254) -> k = s if s <= 127 else s - 255 ; float = k / 127
-  shader: k = round(p * 127) ; s = k < 0 ? k + 255 : k
-  (the existing KAT animation clips already turn the float into k = 127 * p in material._CharN)
+Wire encoding per pointer group of M slots:
+  KAT_CharSync0..M-1:     slot (0..254) encoded as k/127 with k in -127..127.
+  KAT_PageSync (fmt 2):   M/2 floats, pa * 15 + pb (pages 0..14).
+  KAT_PageSync (fmt 3):   M floats, one page per slot (pages 0..253).
 """
 
 import json
@@ -41,11 +17,11 @@ import unicodedata
 
 from kat_emoji import ALIAS_RE, SEQUENCE_BASE, VS16
 
-from kat_protocol import (          # noqa: F401  (re-exported: existing code imports these from kat_codec)
+from kat_protocol import (          # noqa: F401
     FOLLOW,
-    MAX_WIDE,                       # format-2 capacity; use max_wide(fmt) for the selected format
+    MAX_WIDE,
     NARROW_CELLS,
-    PAGE_BASE,                      # FORMAT 2 only: the base-15 pair packing
+    PAGE_BASE,
     PAGE_FORMAT,
     PAGE_FORMAT_DEFAULT,
     SLOTS_PER_PAGE,
@@ -55,20 +31,20 @@ from kat_protocol import (          # noqa: F401  (re-exported: existing code im
     check_format,
     max_page,
     max_wide,
-    page_param_count,               # accepts an optional format; active default is format 2
+    page_param_count,
     wide_pages,
 )
 
-WIDE_START = SLOTS_PER_PAGE          # first wide glyph index (page 1, slot 0)
+WIDE_START = SLOTS_PER_PAGE
 BLANK = 0
 
 
 class GlyphRangeError(ValueError):
-    """A glyph index the selected page format cannot represent (raised instead of clamping / overflowing)."""
+    """Glyph index cannot be represented in the selected page format."""
 
 
 class KatFormatMismatch(PageFormatError):
-    """The page format the client encodes for is not the one the avatar was built for."""
+    """Client page format does not match the avatar's parameter layout."""
 
 
 def max_glyph_index(page_format: int = PAGE_FORMAT_DEFAULT) -> int:
@@ -76,7 +52,7 @@ def max_glyph_index(page_format: int = PAGE_FORMAT_DEFAULT) -> int:
 
 
 def required_page_format(wide_count: int) -> int | None:
-    """Smallest page format whose capacity holds ``wide_count`` wide glyphs (None = too many for any format)."""
+    """Smallest page format supporting ``wide_count`` wide glyphs, or None if too large."""
     for fmt in (2, 3):
         if wide_count <= max_wide(fmt):
             return fmt
@@ -84,12 +60,7 @@ def required_page_format(wide_count: int) -> int | None:
 
 
 def read_charset_format(d: dict) -> int:
-    """Page format of a charset.json / atlas_meta.json dict.
-
-    ``page_format`` is the canonical key. ``format`` is accepted as an alias and both may be present when they
-    agree. If neither key is present, the charset uses the active default, format 2. If both keys disagree, the
-    file is rejected because the page layout must be unambiguous.
-    """
+    """Return page format from charset.json / atlas_meta.json (defaults to 2 if omitted)."""
     vals = {k: d[k] for k in ("page_format", "format") if k in d}
     for k, v in vals.items():
         if isinstance(v, bool) or not isinstance(v, int):
@@ -117,12 +88,7 @@ def page_slot(glyph_index: int) -> tuple[int, int]:
 
 
 def encode_group(glyph_indices: list[int], page_format: int = PAGE_FORMAT_DEFAULT) -> tuple[list[float], list[float]]:
-    """M glyph indices -> (M char floats, page floats).
-
-    format 2: ceil(M/2) page floats, ``pa * 15 + pb`` per pair of slots (an odd tail pairs with page 0).
-    format 3: M page floats, one page number per slot.
-    Out-of-range glyph indices raise GlyphRangeError naming the format and the index; nothing is clamped.
-    """
+    """Encode M glyph indices into (char_floats, page_floats) for the given page format."""
     check_format(page_format)
     top = max_page(page_format)
     slots, pages = [], []
@@ -149,11 +115,7 @@ def encode_group(glyph_indices: list[int], page_format: int = PAGE_FORMAT_DEFAUL
 
 
 def decode_group(char_floats: list[float], page_floats: list[float], page_format: int = PAGE_FORMAT_DEFAULT) -> list[int]:
-    """Reference decoder: what animator + shader must end up computing.
-
-    Strict on purpose: too few page floats, or (format 2) a pair symbol >= 15*15 -- which no format-2 encoder can
-    produce, and which is what format-3 page data looks like when misread -- raise instead of decoding garbage.
-    """
+    """Decode (char_floats, page_floats) back into glyph indices."""
     check_format(page_format)
     need = page_param_count(len(char_floats), page_format)
     if len(page_floats) < need:
@@ -225,8 +187,7 @@ class Charset:
         self.color_first_page = 1 + text_pages
         self.color_page_count = color_pages
         base = self.color_first_page * SLOTS_PER_PAGE
-        # An emoji made of several code points can't be one Python character, so the client swaps each one for a stand-in
-        # character before laying text out. Those stand-ins only exist at runtime; they never go in charset.json.
+        # Runtime single-char stand-ins for multi-codepoint emoji sequences (never persisted).
         self._seq_map: dict[str, str] = {}
         for j, key in enumerate(color):
             if len(key) == 1:
@@ -235,7 +196,7 @@ class Charset:
                 ph = chr(SEQUENCE_BASE + j)
                 self._seq_map[key] = ph
                 self._index[ph] = base + j
-                self._index[key] = base + j        # so index_of() also works with the whole sequence
+                self._index[key] = base + j        # allow index_of() with the full sequence
         self._seq_lens = sorted({len(k) for k in self._seq_map}, reverse=True)
         self.emoji_aliases: dict[str, str] = {}
         for name, key in aliases.items():
@@ -245,8 +206,6 @@ class Charset:
                 raise ValueError(f":{name}: points at {key!r}, which isn't one of the emoji")
             self.emoji_aliases[name] = key
         self._max_alias = max((len(n) for n in self.emoji_aliases), default=0)
-        # An emoji synonym is another emoji that means an existing glyph (two identical pictures in --emoji-dir). It is swapped for
-        # that glyph's character when text is laid out, exactly like a multi-code-point emoji is.
         self.emoji_synonyms: dict[str, str] = {}
         self._syn_single: dict[str, str] = {}
         for syn, key in (synonyms or {}).items():
@@ -267,13 +226,11 @@ class Charset:
         self.has_color = bool(color)
 
     def _glyph_char(self, key: str) -> str:
-        """The one character the layout code uses for this emoji."""
+        """Single layout character representing this emoji key."""
         return key if len(key) == 1 else self._seq_map[key]
 
     def expand_emoji(self, text: str) -> str:
-        """Swaps ``:shortcode:`` and multi-code-point emoji for one character each, so layout can keep treating every glyph as
-        a single character. Shortcodes we don't know are left alone, and a variation selector right after an emoji is dropped.
-        This is only for laying out and measuring; the text the person is editing never changes."""
+        """Replace ``:shortcode:`` and multi-codepoint emoji with single-char layout keys."""
         if not self.has_color:
             return text
         out: list[str] = []
@@ -318,8 +275,7 @@ class Charset:
 
     @classmethod
     def load(cls, path: str, fallback: str = "?", page_format: int | None = None) -> "Charset":
-        """The page format comes from the file (``page_format`` or ``format``; missing means format 2).
-        Passing ``page_format`` asserts the expected value; a mismatch raises PageFormatError."""
+        """Load a charset JSON file and optionally assert its ``page_format``."""
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
         fmt = read_charset_format(d)
@@ -330,7 +286,7 @@ class Charset:
                    emoji_synonyms=d.get("emoji_synonyms"))
 
     def to_json_dict(self) -> dict:
-        """Return the canonical charset JSON representation with an explicit page format."""
+        """Serialize charset to a JSON-compatible dictionary."""
         d = {
             "format": self.page_format,
             "page_format": self.page_format,
@@ -338,7 +294,7 @@ class Charset:
             "wide": self.wide,
             "pages": self.pages,
         }
-        if self.has_color:                      # only written when there are emoji, so normal charsets look exactly as before
+        if self.has_color:
             d["color"] = self.color
             d["emoji_aliases"] = self.emoji_aliases
             if self.emoji_synonyms:
@@ -349,12 +305,12 @@ class Charset:
 
     @property
     def sdf_pages(self) -> int:
-        """How many pages are SDF: page 0 plus the wide text pages."""
+        """Number of SDF pages (page 0 plus wide text pages)."""
         return 1 + math.ceil(len(self.wide) / SLOTS_PER_PAGE)
 
     @property
     def pages(self) -> int:
-        """Every page number in use: the SDF pages, then the emoji pages."""
+        """Total pages (SDF pages plus emoji pages)."""
         return self.sdf_pages + self.color_page_count
 
     @staticmethod
@@ -376,7 +332,7 @@ class Charset:
         return i
 
     def contains(self, ch: str) -> bool:
-        """True if ``ch`` (exactly, or after the same NFKC fold ``index_of`` applies) has a glyph in this charset."""
+        """True if ``ch`` (or its single-char NFKC fold) is in this charset."""
         if ch in self._index:
             return True
         folded = unicodedata.normalize("NFKC", ch)

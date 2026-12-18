@@ -1,6 +1,5 @@
 /*
 Copyright 2023 KillFrenzy / Evan Tran
-Copyright 2026 Protaocol
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -98,12 +97,12 @@ namespace KillFrenzy.AvatarTextTools.Utility
             for (int i = 0; i < settings.SlotCount; i++)
                 AddFloatParameterIfMissing(controller, settings.ParamTextWdOnMemoryCharPrefix + i);
 
-            // One memory cell per PAIR of slots (format 2) or per SLOT (format 3), matching the _Page<index> the animator writes.
+            // 1 cell per slot pair (fmt 2) or per slot (fmt 3), matching _Page<index>.
             int pageCount = settings.GetPageCellCount(settings.SlotCount);
             for (int i = 0; i < pageCount; i++)
                 AddFloatParameterIfMissing(controller, settings.ParamTextWdOnMemoryPagePrefix + i);
 
-            // Direct Blend Trees need a constant child weight. This parameter is local, default 1, and is never modified by KAT.
+            // Constant weight = 1 for Direct Blend Trees (local, never changed by KAT).
             AddFloatParameterIfMissing(controller, settings.ParamTextWdOnAlwaysOne, 1f);
 
             AnimationClip[] charStart = new AnimationClip[settings.SlotCount];
@@ -150,7 +149,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
             }
 
             // There is exactly one WD-On character layer and one WD-On page layer.
-            // Therefore the complete clear clip is scoped to exactly one layer and cannot wipe properties belonging to another persistence layer.
+            // Scoped to one layer so Clear won't wipe other persistence layers.
             AnimationClip charClear = CloneWithMemoryCurves(
                 animations.clear,
                 controllerPath,
@@ -305,13 +304,12 @@ namespace KillFrenzy.AvatarTextTools.Utility
             clear.writeDefaultValues = true;
             AddAnyStateExactTransition(sm, clear, 255, settings.ParamTextPointer);
 
-            // Pointer 0 always returns to the decoder state so stored RAM remains visible.
-            // Also reference KAT_WDOnAlwaysOne in a transition condition and parameter driver so aggressive parameter optimizers never purge it.
+            // Ptr 0 returns to decoder; reference AlwaysOne here so optimizers don't strip it.
             EnsureAlwaysOneKept(idle, settings.ParamTextWdOnAlwaysOne);
             AnimatorStateTransition charIdleTransition = AddAnyStateEqualsTransition(sm, idle, 0, settings.ParamTextPointer);
             charIdleTransition.AddCondition(AnimatorConditionMode.Greater, 0.5f, settings.ParamTextWdOnAlwaysOne);
 
-            // Recover invalid pointers rather than leaving the controller stuck in a write/clear state. 255 is excluded because it has the dedicated Clear state.
+            // Fallback for bad pointers so the controller can't get stuck (255 = Clear).
             AddInvalidPointerRecoveryTransitions(sm, idle, settings, settings.InstallKeyboard && settings.PointerAltSyncOffset != 0);
 
             #if CVR_CCK_EXISTS
@@ -334,7 +332,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
             AnimatorStateMachine sm = layer.stateMachine;
             int pageCount = settings.GetPageCellCount(settings.SlotCount);
 
-            // Page sync floats per pointer group: SyncParamsSize / 2 in format 2, SyncParamsSize in format 3.
+            // Page sync floats per group (S/2 in fmt 2, S in fmt 3).
             int stride = settings.GetPageSyncCount();
             BlendTree[] selfTrees = new BlendTree[pageCount];
             BlendTree[] writeTrees = new BlendTree[pageCount];
@@ -371,7 +369,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
             idle.writeDefaultValues = true;
             sm.defaultState = idle;
 
-            // Each pointer group writes `stride` page cells in one state (S/2 in format 2, S in format 3).
+            // Each group writes `stride` page cells per state.
             int groups = settings.GetGroupCount();
             for (int group = 0; group < groups; group++)
             {
@@ -401,7 +399,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
             bool keyboardAlt = settings.InstallKeyboard && settings.PointerAltSyncOffset != 0;
             if (keyboardAlt)
             {
-                // The in-game keyboard writes one slot at a time, so the page cell of that slot (a pair of slots in format 2) needs alternate pointer states too.
+                // Keyboard writes 1 slot at a time, so its page cell needs alt pointer states.
                 bool cellPerSlot = settings.PageFormat == KatSettings.PageFormat3;
                 for (int slot = 0; slot < settings.SlotCount; slot++)
                 {
@@ -455,7 +453,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
             bool allowAlternatePointers
         )
         {
-            // Valid values are 0, 1..groupCount, 255, and optionally the alternate character-pointer range [offset+1, offset+128]. Any other value returns to idle. The page layer allows them too, so the in-game keyboard can set a slot's page.
             int groups = settings.GetGroupCount();
             int altEnd = settings.PointerAltSyncOffset + settings.SlotCount;
 
@@ -622,8 +619,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
             return clip;
         }
 
-        // The in-game keyboard's Backspace puts a "hold" value on a sync channel to mean "don't write this slot". With the pointer on that slot and the
-        // channel at the hold value, stay on the memory decoder instead of writing.
+        // Stay on decoder when keyboard Backspace sends the hold value for this slot.
         private static void AddAlternateHoldTransition(
             AnimatorStateMachine sm,
             AnimatorState idle,

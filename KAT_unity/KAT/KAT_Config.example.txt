@@ -1,13 +1,9 @@
-# KAT install config (optional).
-#
-# Drop this file (import it as a TextAsset; any .txt works) into the "Config file (optional)" slot of the
-# Tools > KillFrenzy Avatar Text (KAT) window, then press Install/Update KAT. Leave the slot empty for the stock
-# defaults. Everything below is optional (delete any line you do not need). '#' starts a comment.
-# Numbers use '.' as the decimal point; vectors are 3 numbers separated by spaces or commas.
-# Uncomment a line to use it: every value shown is the shipped default unless the comment says otherwise.
+# Optional KAT install config.
+# Assign as a TextAsset in the "Config file (optional)" slot of Tools > KAT > Install KAT.
+# '#' starts a comment; vectors use 3 numbers separated by spaces or commas.
 
 [settings]
-# Where the four radial anchor points sit, in the yaw-stabilised frame of the chest / head bone (x y z, metres).
+# Anchor offsets in metres (x y z) relative to the yaw-stabilised chest/head bone frame.
 # headAnchorOffset      = -0.4 0.15 0.15
 # rightHeadAnchorOffset = 0.4 0.15 0.15
 # topHeadAnchorOffset   = 0 0.45 0.15
@@ -45,17 +41,13 @@
 # _DebugFillEnabled / _DebugFillPage / _DebugFillSlot / _DebugFillColumns / _DebugFillRows are diagnostic fields
 # and are reset to zero by the installer.
 [transforms]
-# Local position / rotation (euler degrees) / scale of any object the installer creates, by name. Applied last, so
-# they win over the built-in offsets and over [settings]. Names that do not exist for your options (for instance the
-# head objects when no head bone is found) are reported in the Console.
-#
-#   Below is a list of objects you are probably looking for
-#
-#   KAT_Text_AttachmentPoint            KAT_Text_AttachmentPoint_Target     (the chest source #0)
-#   KAT_Head_AttachmentPoint            KAT_Head_AttachmentPoint_ScalePivot KAT_Head_AttachmentPoint_Target
-#   KAT_Head_AttachmentPoint_RightTarget KAT_Head_Top_Pivot
-#   KAT_Keyboard_AttachmentPoint        KAT_Keyboard_AttachmentPoint_Target (only with the keyboard)
-#   Text                                (the text quad itself; its scale is the panel size)
+# Local position/rotation/scale overrides applied after installation (overriding [settings]).
+# Available object names:
+#   KAT_Text_AttachmentPoint, KAT_Text_AttachmentPoint_Target
+#   KAT_Head_AttachmentPoint, KAT_Head_AttachmentPoint_ScalePivot, KAT_Head_AttachmentPoint_Target
+#   KAT_Head_AttachmentPoint_RightTarget, KAT_Head_Top_Pivot
+#   KAT_Keyboard_AttachmentPoint, KAT_Keyboard_AttachmentPoint_Target
+#   Text
 #
 # KAT_Head_AttachmentPoint_Target.position = -0.4 0.15 0.15
 # KAT_Head_AttachmentPoint_RightTarget.position = 0.4 0.15 0.15

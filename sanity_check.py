@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""
-Run static consistency checks across protocol, charset and atlas artifacts.
-
-The checker treats the explicitly supplied charset and atlas paths as authoritative. Additional similarly named files
-elsewhere are not selected automatically, which prevents a directory containing multiple builds from changing the
-active data by accident.
-"""
+"""Static consistency checks across protocol.json, charset.json, and atlas outputs."""
 from __future__ import annotations
 
 import argparse
@@ -44,7 +38,6 @@ def load_charset(path: Path) -> tuple[dict, int, int]:
 
 
 def check_color_pages(atlas: Path, expected: int) -> list[str]:
-    """Checks the emoji pages: color_page_<n>.png, RGBA, numbered from 0 without gaps, all the same square size."""
     problems: list[str] = []
     found = []
     for p in atlas.glob("color_page_*.png"):
@@ -77,7 +70,7 @@ def check_color_pages(atlas: Path, expected: int) -> list[str]:
 
 
 def check_atlas(atlas: Path, charset_hash: str, fmt: int, expected_pages: int, expected_color_pages: int = 0) -> list[str]:
-    """`expected_pages` counts the SDF pages only (page 0 plus the wide text pages); emoji pages are checked on their own."""
+    """Validate SDF and emoji page files plus atlas_meta.json."""
     problems: list[str] = []
     problems += check_color_pages(atlas, expected_color_pages) if (expected_color_pages or any(atlas.glob("color_page_*.png"))) else []
     if not atlas.is_dir():

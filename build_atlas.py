@@ -1,32 +1,14 @@
-"""
-Render charset.json into SDF atlas pages for the paged KAT shader.
+"""Render charset.json into SDF atlas pages (page_*.png) and optional RGBA emoji pages (color_page_*.png).
 
+Usage:
   python build_atlas.py charset.json --font NotoSansCJK-Regular.ttc --font-index 2 -o atlas/
   python build_atlas.py charset.json --font wide.otf --narrow-font mono.ttf --cell 64 -o atlas/
 
-Emoji (only if the charset has a "color" list, see kat_emoji.py):
-  python build_atlas.py charset.json --font wide.otf --emoji-dir my_emoji/ -o atlas/
-  Typed emoji are drawn from --font (or --narrow-font) when that font has them, otherwise from the system's colour emoji font
-  (Segoe UI Emoji on Windows, Apple Color Emoji on macOS, Noto Color Emoji on Linux). Emoji that come from images are read
-  from --emoji-dir, falling back to the folder next to charset.json and then the current folder.
-  --color-cell   size of one emoji cell in px (default: same as --cell)
-  --emoji-padding  empty margin around each emoji in px (default: cell / 16)
-  This writes atlas/color_page_00.png etc. (RGBA). Unity turns them into a BC7 array.
-
-Output: atlas/page_00.png .. page_NN.png (8-bit, single channel) + atlas/atlas_meta.json
-        File names are zero-padded to at least 2 digits, and to 3 once there are 100+ pages (format 3), so a plain
-        alphabetical sort is also numeric order. The Unity builder additionally sorts numerically.
-
-The page format (2 or 3) is read from charset.json; the atlas itself is identical in both formats ("pages are pages"),
-only the number of pages differs. atlas_meta.json records the format so the Unity side can cross-check it.
-
-Every page has the same size S x S, S = 16 * cell   (cell 64 -> 1024 x 1024)
-  page 0      narrow glyphs, cells cell x 2*cell (1:2), 16 columns x 8 rows  (slot -> col = slot % 16, row = slot // 16)
-  pages 1..N  wide glyphs,   cells cell x cell  (1:1), 16 columns x 16 rows (slot -> col = slot % 16, row = slot // 16)
-  row 0 is the TOP row of the PNG.
-
-Encoding (matches the shader): value = 0.5 + signed_distance / (2 * spread), inside positive, clamped 0..1.
-So 128 = the glyph edge, 255 = `spread` texels or more inside, 0 = `spread` texels or more outside.
+Page layout (S = 16 * cell):
+  page 0:      narrow glyphs, cell x 2*cell (16x8 grid)
+  pages 1..N:  wide glyphs, cell x cell (16x16 grid)
+  color_page_*: RGBA emoji pages (16x16 grid), indexed after the last wide SDF page.
+SDF encoding: 0.5 + signed_distance / (2 * spread), clamped to 0..1.
 """
 
 import argparse
@@ -55,13 +37,10 @@ def page_name(index: int, width: int) -> str:
 
 
 def sdf_cell(ch, font, w, h, spread, k, baseline_y, stretch_y=1.0):
-    """Render one glyph to a w x h SDF cell (uint8). Supersampled by k.
+    """Render one glyph to a w x h uint8 SDF cell, supersampled by k.
 
-    ``stretch_y`` is applied to the binary raster *before* SDF generation.
-    Page 0 uses cells twice as tall as wide (1:2), while page 1+ uses square
-    cells. Without the compensating 2x vertical stretch, narrow glyphs occupy
-    only half the world-space height of wide glyphs because the shader maps the
-    complete cell into one screen slot.
+    `stretch_y` scales the binary raster vertically before SDF computation so 1:2
+    narrow cells match wide-glyph height when mapped onto one screen slot.
     """
     W, H = w * k, h * k
     if stretch_y <= 0:
@@ -90,15 +69,13 @@ def _sig(font, ch):
 
 
 def missing_glyphs(font, chars):
-    """Characters the font cannot draw (Pillow silently draws .notdef 'tofu' for them)."""
+    """Return characters in `chars` missing from `font` (matching its .notdef mask)."""
     notdef = _sig(font, "\uffff")
     return [c for c in chars if c != " " and _sig(font, c) == notdef]
 
 
 def fit_font_size(font_path, index, chars, max_advance_px, hi=400):
-    """Largest font size where the widest of `chars` still fits max_advance_px."""
     if not chars:
-        # A charset may intentionally contain only the space cell on the narrow page.
         return hi
     lo, best = 8, 8
     while lo <= hi:
@@ -119,12 +96,12 @@ def color_page_name(index: int, width: int) -> str:
 
 
 def find_system_emoji_font() -> tuple[str, int] | None:
-    """Looks for the colour emoji font the OS ships. Returns (path, face index) or None."""
+    """Locate the OS color emoji font, returning `(path, face_index)` or None."""
     home = os.path.expanduser("~")
     candidates = [
-        "C:/Windows/Fonts/seguiemj.ttf",                                   # Windows
-        "/System/Library/Fonts/Apple Color Emoji.ttc",                     # macOS
-        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",               # Linux, a few usual places
+        "C:/Windows/Fonts/seguiemj.ttf",
+        "/System/Library/Fonts/Apple Color Emoji.ttc",
+        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
         "/usr/share/fonts/noto/NotoColorEmoji.ttf",
         "/usr/share/fonts/google-noto-color-emoji/NotoColorEmoji.ttf",
         "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
@@ -134,7 +111,7 @@ def find_system_emoji_font() -> tuple[str, int] | None:
     for path in candidates:
         if os.path.isfile(path):
             return path, 0
-    try:                                                                   # fontconfig knows where it is, if it's around
+    try:
         import subprocess
         out = subprocess.run(["fc-match", "-f", "%{file}", "emoji"], capture_output=True, text=True, timeout=5).stdout.strip()
         if out and os.path.isfile(out) and "emoji" in out.lower():
@@ -145,8 +122,7 @@ def find_system_emoji_font() -> tuple[str, int] | None:
 
 
 def load_emoji_font(path: str, index: int = 0):
-    """Bitmap emoji fonts only open at the size they were made for (109 for Noto, 160 for Apple), so try a few. Scalable
-    ones like Segoe UI Emoji take anything."""
+    """Open an emoji font, probing common fixed-strike sizes for bitmap emoji fonts."""
     last = None
     for size in (109, 160, 128, 136, 96, 72, 64):
         try:
@@ -157,8 +133,7 @@ def load_emoji_font(path: str, index: int = 0):
 
 
 def render_emoji_glyph(key: str, font) -> Image.Image:
-    """Draws one emoji (sequences too) with the given font into an RGBA image. Comes back fully transparent if the font has
-    nothing for it."""
+    """Render one emoji glyph or sequence to an RGBA image."""
     left, top, right, bottom = font.getbbox(key, anchor="ls")
     asc, desc = font.getmetrics()
     w = max(int(math.ceil(max(right, font.getlength(key)))) + 4, 1)
@@ -169,9 +144,7 @@ def render_emoji_glyph(key: str, font) -> Image.Image:
 
 
 def fit_cell_rgba(img: Image.Image, cell: int, pad: int) -> np.ndarray:
-    """Scales the image to fit inside the cell (minus the padding), keeps its proportions, and centres it. The resize is done
-    on premultiplied pixels, so the transparent parts can't pull dark fringes into the edges. Gives back a (cell, cell, 4)
-    uint8 array with normal (straight) alpha."""
+    """Scale and center `img` into a `(cell, cell, 4)` uint8 array using premultiplied alpha."""
     out = np.zeros((cell, cell, 4), np.uint8)
     if img.getchannel("A").getbbox() is None:
         return out
@@ -185,8 +158,7 @@ def fit_cell_rgba(img: Image.Image, cell: int, pad: int) -> np.ndarray:
 
 
 def bleed_rgb(rgba: np.ndarray) -> np.ndarray:
-    """Gives fully transparent pixels the colour of the nearest visible pixel. Filtering and mipmaps blend neighbours together,
-    and the invisible black that transparent pixels usually carry would otherwise darken the edge of every emoji."""
+    """Copy nearest opaque RGB values into fully transparent pixels to prevent dark fringes on filtering."""
     a = rgba[..., 3]
     if a.max() == 0 or a.min() > 0:
         return rgba
@@ -205,8 +177,7 @@ def resolve_emoji_image(name: str, search: list[str]) -> str | None:
 
 
 def render_color_pages(cs: Charset, *, provided_fonts, search_dirs, cell, pad):
-    """Draws every emoji of the charset. `provided_fonts` is a list of (path, index) for the fonts the user gave us, tried first;
-    the system emoji font is the fallback. Returns (pages, keys that came out blank)."""
+    """Render RGBA emoji pages for `cs.color`, returning `(pages, blank_keys)`."""
     provided = [(path, index, ImageFont.truetype(path, 48, index=index)) for path, index in provided_fonts]
     loaded: dict = {}                                  # (path, index) -> font opened at an emoji-friendly size
 
@@ -392,7 +363,6 @@ def render_atlas(charset_path, font, *, font_index=0, narrow_font=None, narrow_f
     if color_pages:
         print(f"wrote {color_pages} emoji page(s) of {16 * ccell}x{16 * ccell} RGBA (page numbers {npages + 1}..{npages + color_pages}); "
               f"Unity compresses them to BC7: {vram_mb(color_pages, ccell, 1.0):.1f} MB")
-    # Report what was ACTUALLY written, not a table of hypotheticals.
     print_vram(npages + 1, cells=tuple(sorted({32, 48, 64, 96, cell})), header="texture cost of this atlas:")
     return 0
 

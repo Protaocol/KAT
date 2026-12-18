@@ -1,4 +1,4 @@
-# Avatar Text OSC App for VRChat - paged glyph protocol (KAT v2)
+# Avatar Text OSC App for VRChat - rn support paged glyphs too (KAT v2/3)
 # Derived from KatOsc, Copyright (C) 2022 KillFrenzy / Evan Tran
 #
 # This program is free software: you can redistribute it and/or modify
@@ -34,10 +34,9 @@ CHATBOX_LIMIT = 144          # VRChat's chatbox text limit
 KEEP_TIME_HELP = "Keep text time must be a number of seconds (0 = hide KAT, empty = never clear)"
 
 
-# ------------------------------------------------------------------------------------------------ option parsing
+# option parsing
 
 def parse_keep_time(text) -> float | None:
-    """'' / None -> None (never clear), '0' -> 0.0 (KAT hidden), '2.5' or '2,5' -> 2.5. Anything else: ValueError."""
     if text is None:
         return None
     if isinstance(text, (int, float)) and not isinstance(text, bool):
@@ -56,13 +55,10 @@ def parse_keep_time(text) -> float | None:
 
 
 def valid_sync_sizes() -> list[int]:
-    """Even sync sizes in the protocol range that divide the text slots (the only ones a stock avatar supports)."""
     return [m for m in range(SYNC_PARAMS_MIN, SYNC_PARAMS_MAX + 1, 2) if TEXT_LENGTH % m == 0]
 
 
 def parse_sync_params(text) -> int:
-    """'auto' / '' / None / '0' -> 0 (auto-detect). Otherwise an even number in the protocol's range
-    that divides the text slots (a stock avatar only supports 2, 4, 8 and 16)."""
     s = "" if text is None else str(text).strip().lower()
     if s in ("", "auto", "0"):
         return 0
@@ -78,7 +74,6 @@ def parse_sync_params(text) -> int:
 
 
 def parse_page_format(text) -> int | None:
-    """'auto' / '' / None -> None (detect from the avatar, else follow the charset). Otherwise a known page format."""
     s = "" if text is None else str(text).strip().lower()
     if s in ("", "auto"):
         return None
@@ -89,18 +84,16 @@ def parse_page_format(text) -> int | None:
 
 
 def add_cli_arguments(parser: argparse.ArgumentParser) -> None:
-    """Every option is optional and independent. Nothing is read from the current directory implicitly."""
     parser.add_argument("--charset", metavar="FILE",
                         help="charset.json to use (switches glyph set). Without it the app reuses your last choice or asks.")
     parser.add_argument("--page-format", metavar="2|3|auto",
                         help="declare the avatar's page format. Normally unnecessary: it is detected from the avatar. "
-                             "Default: auto (detected, else the charset's own format)")
+                             "Default: auto (detected, or the charset's declared format)")
     parser.add_argument("--sync-params", metavar="N|auto",
                         help=f"KAT_CharSync count of the avatar (even, {SYNC_PARAMS_MIN}..{SYNC_PARAMS_MAX}). "
                              "Default: auto-detect over OSC")
     parser.add_argument("--keep-time", metavar="SECONDS",
-                        help="empty/omitted = never clear; 0 = keep KAT hidden; a positive number = clear the text "
-                             "that many seconds after it has been delivered")
+                        help="how many seconds before text auto-clear. empty=forever")
     parser.add_argument("--chatbox", action="store_true", default=None,
                         help="also mirror the text to the VRChat chatbox (off by default)")
     parser.add_argument("--osc-ip", default=None, help="VRChat OSC address (default 127.0.0.1)")
@@ -115,32 +108,25 @@ class KatOscConfig:
         self.osc_enable_server = True       # listen on 9001 to auto-detect sync param count and page format
         self.osc_server_ip = "127.0.0.1"
         self.osc_server_port = 9001
-        self.osc_delay = 0.25               # seconds between pointer writes (until KAT_Speed says otherwise)
-        # Rolling speed dial: KAT_Speed is read back over OSC and mapped exponentially between the configured slow/fast delays.
+        self.osc_delay = 0.25               # seconds between pointer writes (until KAT_Speed overrides)
         self.speed_param = "KAT_Speed"
         self.osc_delay_slow = 0.6
         self.osc_delay_fast = 0.1
-        # Idle behaviour. After the text is delivered, a heal pass can periodically resend groups that hold text so clients
-        # that join late or miss a write can converge without continuously refreshing blank groups.
+        # Periodic resync for touched groups so late joiners catch up
         self.resync_interval = 20.0
         self.resync_first_delay = 3.0
-        self.sync_params = SYNC_PARAMS_DEFAULT   # KAT_CharSync count, MUST be even. Auto-detected if server enabled
-        self.line_length = LINE_LENGTH             # slots per row (a hanzi takes two)
+        self.sync_params = SYNC_PARAMS_DEFAULT     # KAT_CharSync count, MUST be even. Auto-detected if server enabled
+        self.line_length = LINE_LENGTH             # slots per row (a wide glyph/emoji takes two)
         self.line_count = LINE_COUNT
         self.text_length = TEXT_LENGTH             # total slots
-        self.osc_enable_chatbox = False            # mirror the text to the VRChat chatbox (opt-in)
+        self.osc_enable_chatbox = False            # mirror the text to the VRChat chatbox?
         self.osc_chatbox_delay = 1.25
-        # Keep text time: None = never clear automatically, 0 = KAT stays hidden, > 0 = clear n seconds after delivery.
         self.keep_seconds: float | None = None
-        # Where the glyph set comes from. There is no default location: pass a path (or a Charset to KatOsc).
         self.charset_path: str | None = None
-        # Optional: the page format the avatar was built for. Only matters without OSC readback (manual sync size);
-        # with auto-detection the avatar's real layout wins. None = detect, else follow the charset.
         self.avatar_page_format: int | None = None
 
     @classmethod
-    def from_args(cls, args: argparse.Namespace) -> "KatOscConfig":
-        """Build a config from the namespace produced by ``add_cli_arguments`` (missing attributes keep defaults)."""
+    def from_args(cls, args: argparse.Namespace) -> KatOscConfig:
         cfg = cls()
         get = lambda name: getattr(args, name, None)
         cfg.charset_path = get("charset")
@@ -179,8 +165,6 @@ class KatOsc:
             charset = Charset.load(config.charset_path)
         self.charset = charset
         self.charset_path = config.charset_path
-        # The avatar's page layout. ``detected`` comes from OSC readback and always wins; ``declared`` is the user's
-        # manual statement (used when nothing can be read back); the charset's own format is the last resort.
         self.declared_page_format: int | None = None
         if config.avatar_page_format is not None:
             self.declared_page_format = check_format(config.avatar_page_format)
@@ -216,7 +200,7 @@ class KatOsc:
         self.param_char = "KAT_CharSync"
         self.param_page = "KAT_PageSync"
 
-        # Keep text time. The countdown starts once the text has been fully delivered to the avatar.
+        # Wait time before clearing, counted from when delivery finishes.
         self.keep_seconds: float | None = parse_keep_time(config.keep_seconds)
         self.expired_count = 0                # bumped every time the keep time cleared the text (the GUI watches it)
         self._delivered_at: float | None = None
@@ -237,7 +221,7 @@ class KatOsc:
         if autostart:
             self.start()
 
-    # ---------------------------------------------------------------- properties
+    # properties
 
     @classmethod
     def _normalise_sync_params(cls, n: int) -> int:
@@ -264,8 +248,6 @@ class KatOsc:
 
     @property
     def wire_format(self) -> int:
-        """The page format actually written to the avatar. Glyph indices mean the same thing in every format, so a
-        charset can be sent in whichever format the avatar was built for as long as its pages are addressable."""
         for fmt in (self.detected_page_format, self.declared_page_format):
             if fmt is not None:
                 return fmt
@@ -280,34 +262,28 @@ class KatOsc:
         return self.keep_seconds != 0
 
     def _reset_shadow(self) -> None:
-        """Forget what the avatar shows (it is blank now): also forget which groups ever held text."""
         self.osc_glyphs = [BLANK] * max(self.slot_total, self.text_length)
-        self._touched: set[int] = set()       # groups written with text since the last clear (the heal pass resends these)
+        self._touched: set[int] = set()
         self._heal_queue: list[int] = []
         self._heal_due: float | None = None
 
-    # ---------------------------------------------------------------- public API
-
     def set_text(self, text: str) -> None:
-        """Set the desired text. Text that lays out to nothing (empty / whitespace) clears the avatar on the next tick."""
         with self._state_lock:
             self.target_text = text
 
     def clear(self) -> None:
-        """Clear the avatar text right now (the Clear button)."""
         with self._state_lock:
             self.target_text = ""
             self._clear_avatar()
 
     def resend(self) -> None:
-        """Forget what the avatar shows without clearing it: every group is rewritten on the next ticks."""
+        """Mark all slots unknown so the next ticks rewrite the full text."""
         with self._state_lock:
             self.osc_glyphs = [UNKNOWN] * max(self.slot_total, self.text_length)
             self._heal_queue, self._heal_due = [], None
             self._delivered_at = None
 
     def set_charset(self, charset: Charset, path: str | None = None) -> None:
-        """Switch glyph set at runtime. Glyph indices change meaning, so everything is rewritten."""
         with self._state_lock:
             self.charset = charset
             self.charset_path = path
@@ -320,7 +296,6 @@ class KatOsc:
             self.resend()
 
     def set_keep_time(self, seconds) -> None:
-        """None = never clear, 0 = KAT hidden, > 0 = clear that many seconds after the text was delivered."""
         value = parse_keep_time(seconds)
         with self._state_lock:
             self.keep_seconds = value
@@ -339,14 +314,12 @@ class KatOsc:
         return self.osc_delay_slow * (self.osc_delay_fast / self.osc_delay_slow) ** speed
 
     def set_speed(self, speed: float) -> None:
-        """0 = slowest ... 1 = fastest rolling. Takes effect on the next timer tick."""
+        """0 = slowest ... 1 = fastest rolling."""
         with self._state_lock:
             self.speed = min(max(float(speed), 0.0), 1.0)
             self.osc_timer.interval = self.speed_to_delay(self.speed)
 
     def set_sync_params(self, sync_params: int) -> None:
-        """0 = auto-detect (needs the OSC server). Otherwise a manual count that must be even and
-        divide the text slots (2, 4, 8 or 16); anything else raises ValueError."""
         with self._state_lock:
             value = int(sync_params)
             if value == 0:
@@ -398,11 +371,10 @@ class KatOsc:
         self._visible_sent = value
 
     def _sync_visibility(self) -> None:
-        """Send KAT_Visible only when it differs from what the avatar was last told."""
         if self._visible_sent != self.visible:
             self._send_visible(self.visible)
 
-    # ---------------------------------------------------------------- OSC server / detection
+    # OSC server / detection
 
     def osc_start_server(self) -> None:
         with self._state_lock:
@@ -495,7 +467,7 @@ class KatOsc:
             return False
         return True
 
-    # ---------------------------------------------------------------- page format
+    # page format
 
     def _verify_page_format(self) -> None:
         """Read the avatar's page format off its KAT_PageSync parameter layout."""
@@ -530,13 +502,12 @@ class KatOsc:
         n = self.SYNC_PARAMS_MAX if count is None else count
         for i in range(n):
             self._send(f"{self.param_char}{i}", value)
-        # Detection probes the maximum page-parameter surface used by the supported formats. The avatar only echoes
-        # parameters that exist in its installed controller, so the observed count identifies the page layout.
+        # Probe all possible page params; the avatar only echoes what it has installed.
         pages = max(page_param_count(n, f) for f in PAGE_FORMATS) if detect else page_param_count(n, self.wire_format)
         for j in range(pages):
             self._send(f"{self.param_page}{j}", value)
 
-    # ---------------------------------------------------------------- loops
+    # loops
 
     def osc_chatbox_loop(self) -> None:
         with self._state_lock:
@@ -552,15 +523,14 @@ class KatOsc:
             self.chatbox_text = text
 
     def osc_timer_loop(self) -> None:
-        # One coherent state snapshot under one re-entrant lock, so GUI/API calls and OSC callbacks cannot interleave
+        # Snapshot state under one lock so GUI calls and OSC callbacks don't race
         # midway through a dirty-group calculation or a detection transition.
         with self._state_lock:
             try:
                 self._tick()
                 self.send_error = None
             except OSError as exc:
-                # e.g. connection reset while VRChat is closed. Nothing was recorded as delivered, so the same work is
-                # simply retried on the next tick.
+                # e.g. connection reset while VRChat is closed.
                 self.send_error = f"OSC send failed ({exc}); is VRChat running with OSC enabled?"
 
     def _tick(self) -> None:
@@ -574,7 +544,7 @@ class KatOsc:
         now = self._clock()
         target = self._layout(self.target_text)
 
-        # Text that lays out to nothing (everything deleted, or only spaces/newlines): the avatar must be cleared too.
+        # if text is just blank (everything deleted, or only spaces/newlines), then clear avatar's text
         if all(g == BLANK for g in target):
             if any(g != BLANK for g in self.osc_glyphs):
                 self._clear_avatar()
@@ -588,21 +558,20 @@ class KatOsc:
             return
 
         if self.format_error:
-            # Loud, once: never encode for a layout the avatar cannot decode.
+            # never encode for a layout the avatar cannot decode, warn once so no spam
             if not self._format_notice_printed:
                 self._format_notice_printed = True
                 print(f"KAT OSC: refusing to send: {self.format_error}")
             return
         dirty = self._dirty_groups(target)
         if dirty:
-            self._heal_queue, self._heal_due = [], None        # edits first, healing restarts once we are idle again
+            self._heal_queue, self._heal_due = [], None   # edits first, healing restarts once we are idle again
             self._delivered_at = None
-            # Never auto-clear for a partial edit: each pointer write updates only its own group; the Unity animator
-            # holds every other group's value.
+            # partial edit = partial update
             self._update_pointer(dirty[0], target)
             return
         if self._delivered_at is None:
-            self._delivered_at = now                            # fully delivered: the keep-time countdown starts here
+            self._delivered_at = now                      # fully delivered -> the keep-time countdown starts here
         self._idle_tick(target)
 
     def _clear_avatar(self) -> None:
@@ -619,7 +588,6 @@ class KatOsc:
         return [p for p in range(self.pointer_count) if self._group(target, p) != self._group(self.osc_glyphs, p)]
 
     def _idle_tick(self, target: list[int]) -> None:
-        """Nothing changed; either perform the configured periodic heal pass or the continuous refresh mode."""
         if self.resync_interval <= 0:
             self._resync_pointer = (self._resync_pointer + 1) % self.pointer_count
             self._update_pointer(self._resync_pointer, target)
@@ -644,7 +612,7 @@ class KatOsc:
             raise KatFormatMismatch(self.format_error)
         fmt = self.wire_format
         if (fmt != 2 and self.detected_page_format is None and not self._format_notice_printed):
-            # No readback to verify against (manual sync size). Say so once instead of failing silently later.
+            # Manual sync size has no readback to check; warn once.
             self._format_notice_printed = True
             print(f"KAT OSC: sending page format {fmt}; the avatar's format is not verified (manual sync "
                   "size). If glyphs look wrong, the avatar was probably built for a different format "
@@ -662,18 +630,16 @@ class KatOsc:
             self._touched.add(pointer_index)
         self.osc_glyphs[lo:lo + m] = group
 
-    # ---------------------------------------------------------------- layout
+    # layout
 
     def _glyph_for(self, ch: str) -> int:
-        """Glyph index for a character; a glyph the avatar's page format cannot address falls back like an unknown one."""
         g = self.charset.index_of(ch)
         if g > max_glyph_index(self.wire_format):
             return self.charset.fallback_index
         return g
 
     def undrawable_chars(self, text: str) -> list[str]:
-        """Distinct characters of ``text`` that will appear as the fallback glyph (not in the charset, or on a page the
-        avatar's format cannot address)."""
+        """Return characters in `text` that cannot be represented by the active charset or page format."""
         out: dict[str, None] = {}
         for ch in self.charset.expand_emoji(text):
             if ch.isspace() and ch != "\u3000":
@@ -685,13 +651,7 @@ class KatOsc:
         return list(out)
 
     def measure_text_slots(self, text: str, padded: bool = True) -> int:
-        """Return the exact number of layout slots the client would consume before the 128-slot cap.
-
-        This intentionally uses the same row and sync-group guards as ``_layout`` so the GUI does not
-        underestimate space for wide glyphs that need a one-slot spacer at a row/group boundary.
-        ``padded=True`` (the capacity check) counts the last line as a whole row; ``padded=False`` counts only the slots
-        actually used by it (what a "slots used" indicator should show).
-        """
+        """Return total layout slots consumed by `text` (before the 128-slot cap)."""
         return len(self._layout_rows(text, pad_last=padded))
 
     def _layout_rows(self, text: str, pad_last: bool = True) -> list[int]:
@@ -699,17 +659,15 @@ class KatOsc:
         width = self.line_length
         group = self.sync_params or 1
         slots: list[int] = []
-        text = self.charset.expand_emoji(text)   # :sob: and friends become one glyph each (does nothing if the charset has no emoji)
+        text = self.charset.expand_emoji(text)   # parse emoji
         lines = text.split("\n")
         for n, line in enumerate(lines):
             start = len(slots)
             for ch in line:
-                if ch == "\u3000":                       # ideographic space: two blank slots
+                if ch == "\u3000": # ideographic space (two blank slots)
                     g, wide = BLANK, True
                 elif ch.isspace():
-                    # Tab, CR and other non-newline whitespace have no glyph: show a normal
-                    # space instead of the "?" fallback. (lines come from text.split("\n"),
-                    # so ch is never "\n" here.)
+                    # all kinds of space is still a space (one blank slot)
                     g, wide = BLANK, False
                 else:
                     g = self._glyph_for(ch)
@@ -732,12 +690,6 @@ class KatOsc:
         return slots
 
     def _layout(self, text: str) -> list[int]:
-        """Text -> one glyph index per slot. Wide glyphs become [glyph, FOLLOW] and never straddle a
-        row, NOR a sync_params-sized OSC transmission group. A group boundary matters just as much as
-        a row boundary: dirty groups are sent (and can be *rendered*) independently and one tick apart,
-        so a wide glyph split across two groups shows up as a broken/half-drawn character whenever its
-        lead half lands as the last slot of one group and its FOLLOW half as the first slot of the next
-        -- e.g. after any run of narrow (1-slot) glyphs whose count leaves an odd remainder mod group."""
         slots = self._layout_rows(text)
         slots = slots[:self.text_length]
         if slots and self.charset.is_wide(slots[-1]) and len(slots) == self.text_length:
@@ -746,16 +698,13 @@ class KatOsc:
         slots.extend([BLANK] * (self.slot_total - len(slots)))
         return slots
 
-    # ---------------------------------------------------------------- helpers
+    # helpers
 
     def _send(self, name: str, value) -> None:
         self.osc_client.send_message(self.PREFIX + name, value)
 
 
 class RepeatedTimer:
-    """Calls ``function`` every ``interval`` seconds on a daemon thread. stop() cannot be undone by a tick that is
-    already running, and an exception in ``function`` is reported without ending the schedule."""
-
     def __init__(self, interval: float, function, *args, **kwargs):
         self.interval, self.function, self.args, self.kwargs = interval, function, args, kwargs
         self._timer: Timer | None = None
@@ -774,7 +723,7 @@ class RepeatedTimer:
             self._schedule()
         try:
             self.function(*self.args, **self.kwargs)
-        except Exception:                                   # keep ticking; the next tick retries
+        except Exception: # keep ticking; the next tick retries
             traceback.print_exc()
 
     def start(self) -> None:

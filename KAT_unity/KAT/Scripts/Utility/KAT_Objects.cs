@@ -1,6 +1,5 @@
 /*
 Copyright 2023 KillFrenzy / Evan Tran
-Copyright 2026 Protaocol
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the “Software”), to deal

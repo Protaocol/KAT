@@ -34,8 +34,7 @@ Shader "Unlit/KF_KeyboardShader"
 		_HighlightSelect ("Highlight Selection", Float) = 0
 		_HighlightBrightness ("Highlight Brightness", Float) = 0
 
-		// Live key legends. The glyph on every key is read from the same atlas the text uses, so it is right on any page.
-		// The installer fills these in. _KeyKp is animated by the keyboard (0 = page 0, then two keyboard pages per wide atlas page).
+		// Live key legends sampled from the active glyph/emoji atlas.
 		_GlyphArray ("Glyph SDF Array (the text material's)", 2DArray) = "" {}
 		_KeyLegend ("Live legends on (0/1)", Float) = 0
 		_KeyKp ("Keyboard page (animated)", Float) = 0
@@ -106,7 +105,6 @@ Shader "Unlit/KF_KeyboardShader"
 				return step(lo.x, p.x) * step(p.x, hi.x) * step(lo.y, p.y) * step(p.y, hi.y);
 			}
 
-			// One seven-segment digit; p is 0..1 inside the digit, y up.
 			float SevenSeg(int d, float2 p)
 			{
 				int m = 0;
@@ -123,8 +121,7 @@ Shader "Unlit/KF_KeyboardShader"
 				return on;
 			}
 
-			// Which atlas page and which half-bank the keyboard is on. kp 0 is page 0 (narrow, 128 slots). After that every wide page is two
-			// keyboard pages of 128 slots each: kp 1 = page 1 slots 0..127, kp 2 = page 1 slots 128..254, kp 3 = page 2 slots 0..127, ...
+			// Map keyboard page _KeyKp to (atlasPage, 128-slot half bank).
 			void KeyPage(out int atlasPage, out int bank)
 			{
 				int kp = (int)(_KeyKp + 0.5);
@@ -132,13 +129,11 @@ Shader "Unlit/KF_KeyboardShader"
 				bank = kp == 0 ? 0 : ((kp - 1) & 1);
 			}
 
-			// The legend on glyph key k at this uv: rgb and coverage. Text pages are white SDF glyphs; emoji pages are their own colours.
 			float4 KeyGlyph(int k, float2 uv)
 			{
 				int atlasPage, bank;
 				KeyPage(atlasPage, bank);
 
-				// Shift held (texture blend 1) shows the top half of the page; otherwise the lower half. Must match KatKeyboardLayout in the installer.
 				int slotInHalf = _TextureBlend > 0.5 ? k : 64 + (k ^ 32);
 				int slot = slotInHalf + 128 * bank;
 
@@ -152,19 +147,20 @@ Shader "Unlit/KF_KeyboardShader"
 
 				float2 inBox = step(0.0, cell) * step(cell, 1.0);
 				float visible = inBox.x * inBox.y;
-				// the last two slots of a wide page (253 backspace-hold, 254 FOLLOW) are reserved for the keyboard's own use; emoji pages draw in colour below
+				// Slots 253 (backspace hold) and 254 (FOLLOW) are reserved.
 				if (bank == 1 && slot >= 253) visible = 0.0;
 				bool isColor = (float)atlasPage >= _KeyColorStart;
 #ifndef KAT_KEY_COLOR
-				if (isColor) return float4(0.6, 0.6, 0.6, visible * 0.35);   // no emoji array on this material: a grey box
+				if (isColor) return float4(0.6, 0.6, 0.6, visible * 0.35);
 #endif
 
 				float2 uvAtlasDown = float2(((float)(slot & 15) + cell.x) / 16.0, ((float)(slot >> 4) + cell.y) / (narrow ? 8.0 : 16.0));
 				float3 uvw = float3(uvAtlasDown.x, 1.0 - uvAtlasDown.y, (float)atlasPage);
 				float2 dX = ddx(uvAtlasDown) * float2(1.0, -1.0);
 				float2 dY = ddy(uvAtlasDown) * float2(1.0, -1.0);
-				if (isColor) uvw = float3(0.001, 0.999, 0.0);                          // the SDF sample below is unused for emoji; keep it in range
-				float sd = _GlyphArray.SampleGrad(sampler_GlyphArray, uvw, dX, dY).r;   // always sampled, so fwidth below is well defined
+				// Keep _GlyphArray.SampleGrad in uniform control flow for valid derivatives.
+				if (isColor) uvw = float3(0.001, 0.999, 0.0);
+				float sd = _GlyphArray.SampleGrad(sampler_GlyphArray, uvw, dX, dY).r;
 				float aa = max(fwidth(sd), 1e-3);
 				float cover = visible * saturate((sd - 0.5) / aa + 0.5);
 				float4 legend = float4(0.93, 0.93, 0.93, isColor ? 0.0 : cover);
@@ -176,7 +172,6 @@ Shader "Unlit/KF_KeyboardShader"
 				return legend;
 			}
 
-			// The page number display: the atlas page in seven-segment digits, and two pips for which half of the page's slots are on the keys.
 			float3 PageDisplay(float2 uv, float3 background)
 			{
 				int atlasPage, bank;
@@ -224,19 +219,18 @@ Shader "Unlit/KF_KeyboardShader"
 				fixed4 col = lerp(tex2D(_MainTex, i.uv), tex2D(_MainTex2, i.uv), _TextureBlend);
 				float4 highlightMap = tex2D(_HighlightMap, i.uv);
 
-				// live key legends (see tools/gen_keyboard.py for how the ids are laid out)
 				if (_KeyLegend > 0.5) {
 					int keyId = (int)round(highlightMap.r * 255.0);
 					bool onGlyphKey = highlightMap.b > 0.5 && keyId < 64;
 					bool onDisplay = keyId == 71 && highlightMap.b < 0.5;
-					// both are evaluated for every pixel (and only used where they apply) so the derivatives inside stay in uniform control flow
+					// Evaluate both unconditionally so derivatives stay in uniform control flow.
 					float4 glyph = KeyGlyph(clamp(keyId, 0, 63), i.uv);
 					float3 displayCol = PageDisplay(i.uv, col.rgb);
 					if (onGlyphKey) col.rgb = lerp(col.rgb, glyph.rgb, glyph.a);
 					else if (onDisplay) col.rgb = displayCol;
 				}
 
-				// highlight keyboard presses (8-bit texel b is stored as b/255, so invert with *255)
+				// highlight keyboard presses
 				float highlight1 = round(highlightMap.r * 255.0);
 				float highlight2 = round(highlightMap.g * 255.0);
 				_HighlightSelect = round(_HighlightSelect);

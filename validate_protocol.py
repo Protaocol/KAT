@@ -1,12 +1,4 @@
-"""Validate that Python protocol.json and the shipped Unity/shader artifacts agree.
-
-Checks (every one fails the run, nothing is advisory):
-  * KAT_Settings.cs constants (TextLength, sync range/default, PageFormat2/3, MaxPage2/3) vs protocol.json
-  * the paged shader: _Chars[128], BOTH _Pages[64] (format 2) and _Pages[128] (format 3) blocks, the KAT_PAGE_FORMAT_3 keyword,
-    the _Page0.._Page{N-1} properties, and the packoffset of every _Char/_Page register (format 3 must only APPEND registers,
-    so format 2 never shifts)
-  * tools/gen_shader.py --check (the committed shader is what the template generates)
-"""
+"""Validate that protocol.json, KAT_Settings.cs, and the generated paged shader agree."""
 
 from __future__ import annotations
 

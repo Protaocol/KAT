@@ -1,7 +1,4 @@
-"""Tk-free logic of the desktop app (KatOscApp.pyw): what happens when the text changes, how the box is kept inside the
-128-slot limit, keep-time and charset handling, settings. Keeping it out of the window code makes all of it testable
-without a display.
-"""
+"""Headless logic for KatOscApp (settings, charset loading, slot-limit fitting, keep-time)."""
 from __future__ import annotations
 
 import json
@@ -20,7 +17,7 @@ SETTINGS_KEYS = ("charset", "page_format", "sync_params", "keep_time")
 # --------------------------------------------------------------------------------------------------- settings
 
 def settings_path() -> Path:
-    """Per-user settings file. Never inside the current directory."""
+    """Per-user settings file path."""
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     else:
@@ -47,9 +44,7 @@ def save_settings(settings: dict, path: Path | None = None) -> None:
 
 
 def apply_saved_defaults(args, saved: dict):
-    """Fill options the command line left out with the last-used values. An explicit command-line value always wins
-    (including an explicitly empty --keep-time, which means 'never clear'). A saved value that no longer parses is
-    ignored rather than stopping the app from starting."""
+    """Fill missing CLI options from saved settings, ignoring invalid saved values."""
     validators = {"page_format": parse_page_format, "sync_params": parse_sync_params, "keep_time": parse_keep_time}
     for key, validate in validators.items():
         if getattr(args, key, None) is None and key in saved:
@@ -66,7 +61,7 @@ def apply_saved_defaults(args, saved: dict):
 # --------------------------------------------------------------------------------------------------- charset
 
 def load_charset(path: str | os.PathLike) -> tuple[Charset, str]:
-    """Load a charset file; every failure is a ValueError that names the file."""
+    """Load a charset file, raising ValueError with filename context on failure."""
     p = Path(path).expanduser()
     try:
         return Charset.load(str(p)), str(p.resolve())
@@ -79,9 +74,7 @@ def load_charset(path: str | os.PathLike) -> tuple[Charset, str]:
 
 
 def pick_charset(cli_path, saved_path, ask: Callable[[], str], report: Callable[[str], None]):
-    """Decide which charset to start with: --charset (an error if it is bad), else the last one used (skipped quietly if
-    it has gone), else ask the user until a file loads or they cancel. Returns (Charset, path) or None on cancel.
-    The current directory is never searched."""
+    """Resolve initial charset from CLI path, saved path, or user prompt."""
     if cli_path:
         return load_charset(cli_path)
     if saved_path:
@@ -143,14 +136,12 @@ class AppController:
         cs = self.kat.charset
         return "".join(o if cs.contains(o) else c for o, c in zip(text, converted))
 
-    # A shortcode like :some_long_emoji_name: is typed in full before it shrinks to one glyph, so the box has to take a little more than it can show while
-    # one is being typed. That is allowed only when a ':' sits between the 2nd-last and the 34th-last character (an opening colon close enough for the
-    # name to still be coming). Anything else over the limit is refused as before, and the layout cuts what doesn't fit, so nothing extra is ever drawn.
+    # Allow up to 32 extra characters while typing an unclosed :shortcode:
     OVERFLOW = 32
 
     @classmethod
     def may_overflow(cls, text: str) -> bool:
-        return ":" in text[-(cls.OVERFLOW + 2):-1]   # [-34:-1] = 2nd-last .. 34th-last, so a colon that was only just typed (the last character) doesn't count
+        return ":" in text[-(cls.OVERFLOW + 2):-1]
 
     def _fits(self, text: str) -> bool:
         used = self.kat.measure_text_slots(text)
@@ -158,9 +149,7 @@ class AppController:
         return used <= cap or (used <= cap + self.OVERFLOW and self.may_overflow(text))
 
     def fit(self, text: str, cursor: int | None = None) -> TextUpdate:
-        """Cut ``text`` to what fits in the textbox. If something was just inserted (compared with the previous text),
-        the overflowing part of the INSERTION is dropped, so typing into a full box is refused instead of silently
-        eating the end of the message."""
+        """Trim ``text`` to fit within the slot limit, truncating newly inserted text first."""
         kat = self.kat
         cap = kat.text_length
         cursor = len(text) if cursor is None else max(0, min(cursor, len(text)))
@@ -205,11 +194,11 @@ class AppController:
         return update
 
     def refresh(self) -> TextUpdate:
-        """Re-evaluate the current text (the charset or the sync size changed what fits / what is drawable)."""
+        """Re-evaluate current text after a charset or sync-size change."""
         return self.on_text_changed(self._last_text)
 
     def send(self, text: str) -> TextUpdate:
-        """The Send button: rewrite the whole avatar text, even groups that already look right."""
+        """Force-resend all text groups."""
         update = self.on_text_changed(text)
         self.kat.resend()
         return update
@@ -222,7 +211,7 @@ class AppController:
     # ------------------------------------------------------------------ keep time
 
     def apply_keep_time(self, field: str) -> str | None:
-        """Apply the keep-time entry. Returns an error message (and changes nothing) for input that is not a number."""
+        """Validate and apply keep-time; returns an error string on invalid input."""
         try:
             value = parse_keep_time(field)
         except ValueError as exc:
@@ -245,7 +234,7 @@ class AppController:
         self.settings["page_format"] = str(choice)
 
     def switch_charset(self, path: str) -> Charset:
-        """Load and switch to another charset; on failure the current one stays and a ValueError names the problem."""
+        """Load and switch to a new charset file."""
         charset, resolved = load_charset(path)
         self.kat.set_charset(charset, resolved)
         self.settings["charset"] = resolved
@@ -259,12 +248,11 @@ class AppController:
     # ------------------------------------------------------------------ periodic
 
     def poll(self) -> Poll:
-        """Called a few times a second by the window."""
+        """Poll for keep-time expiration and page-format errors."""
         kat = self.kat
         out = Poll()
         if kat.expired_count != self._seen_expired:
             self._seen_expired = kat.expired_count
-            # The keep time already cleared the avatar. Empty the box too -- unless the user has typed again since.
             out.clear_box = kat.target_text == ""
             if out.clear_box:
                 self._last_text = ""
@@ -277,7 +265,7 @@ class AppController:
         return out
 
     def status(self) -> tuple[str, bool]:
-        """(one line for the status bar, is_error)."""
+        """Return ``(status_line, is_error)``."""
         kat = self.kat
         if self._keep_error:
             return self._keep_error, True

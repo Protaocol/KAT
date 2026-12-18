@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""Quickstart: build charset.json and an SDF atlas from a font.
+"""Build charset.json and an SDF atlas from a font.
 
-Typical use:
+Usage:
     python font2atlas.py NotoSansCJKsc-Regular.otf
     python font2atlas.py yourfont.ttf --protocol 3
-
-This file is designed to be a quick installation, so most values are hardcoded for common usecase.
-If you need more control over the build, follow the advanced instructions in the README to use the individual tools directly.
-
 """
 from __future__ import annotations
 
@@ -24,14 +20,8 @@ from kat_codec import max_wide
 
 
 def default_wide_count(page_format: int, reserved_pages: int = 0) -> int:
-    """Number of ranked glyphs to add after reserving the built-in punctuation.
-
-    The default ranked list contains CJK ideographs, so each selected ranked glyph
-    consumes one wide slot. Subtracting the initial wide punctuation seed from the
-    format capacity therefore fills the format without overflowing it.
-    """
+    """Ranked wide glyph budget after subtracting built-in punctuation and reserved emoji pages."""
     seed_wide = len(dict.fromkeys(ch for ch in build_charset.WIDE_PUNCT if ch not in build_charset.NARROW_BASE))
-    # emoji pages come out of the same page budget as the text pages
     return max(0, max_wide(page_format) - reserved_pages * 255 - seed_wide)
 
 
@@ -44,7 +34,6 @@ def sha256(path: Path) -> str:
 
 
 def confirm_replace(charset_out: Path, atlas_out: Path) -> bool:
-    """Avoid silently overwriting an earlier build while keeping the CLI flag-light."""
     existing = []
     if charset_out.exists():
         existing.append(str(charset_out))
@@ -68,7 +57,7 @@ def confirm_replace(charset_out: Path, atlas_out: Path) -> bool:
 
 
 def replace_generated_atlas(staged_atlas: Path, atlas_out: Path) -> None:
-    """Install a completed atlas while preserving unrelated files in atlas_out."""
+    """Replace generated atlas files in ``atlas_out`` while preserving unrelated files."""
     atlas_out.mkdir(parents=True, exist_ok=True)
     for stale in list(atlas_out.glob("page_*.png")) + list(atlas_out.glob("color_page_*.png")):
         if stale.is_file():
@@ -83,7 +72,6 @@ def replace_generated_atlas(staged_atlas: Path, atlas_out: Path) -> None:
 
 
 def create_parser() -> argparse.ArgumentParser:
-    """Small public CLI surface for the common font-to-atlas workflow."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("font", help="input .ttf/.otf font (for a specific .ttc face, use the advanced tools)")
     ap.add_argument("--protocol", type=int, choices=(2, 3), default=2,

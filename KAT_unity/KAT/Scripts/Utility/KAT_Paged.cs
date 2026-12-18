@@ -80,8 +80,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return clip;
 		}
 
-		// Clips for the advanced menu. Each sets exactly one value on the text, so a layer built from them doesn't depend on any other
-		// KAT layer, and it behaves the same with write defaults on or off.
+		// Clips for the advanced menu
 		public static KatAdvancedClips GetAdvancedClips(KatSettings settings)
 		{
 			KatAdvancedClips c = new KatAdvancedClips();
@@ -96,7 +95,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			c.shrinkOff = GetValueClip(settings, "AdvShrinkOff", "_ShrinkToFit", 0f);
 			c.boldOn = GetValueClip(settings, "AdvBoldOn", "_Weight", 0.05f);
 			c.boldOff = GetValueClip(settings, "AdvBoldOff", "_Weight", 0f);
-			// Board size scales the Constraint object (Text's parent), not the Text quad. The installer gives the quad a lopsided scale
+			// Scale the Constraint parent, not the Text quad (the quad uses a non-uniform aspect scale).
 			// (0.5 x 1/6), and a uniform scale clip would flatten that into a square.
 			c.sizeSmall = GetHeadScaleClip("AdvSizeSmall", KatSettings.AdvSizeMin, ConstraintPath);
 			c.sizeDefault = GetHeadScaleClip("AdvSizeDefault", KatSettings.AdvSizeDefault, ConstraintPath);
@@ -104,7 +103,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return c;
 		}
 
-		// Gives back an empty clip asset in the clips folder (an existing one is wiped and reused).
+		// Gives back an empty clip asset in the clips folder
 		public static AnimationClip LoadOrCreateClip(KatSettings settings, string name)
 		{
 			string path = ClipPath(settings, name);
@@ -222,7 +221,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			int pairs = settings.GetPageCellCount(settings.TextLength);
 			int[] all = new int[pairs];
 			for (int j = 0; j < pairs; j++) all[j] = j;
-			// Format 2 uses PageClear; format 3 uses PageClear3 because the page binding counts differ.
+			// Format 2 vs 3 have different page binding counts.
 			string clearName = settings.PageFormat == KatSettings.PageFormat3 ? "PageClear3" : "PageClear";
 			AnimationClip clip = GetOrCreate(settings, clearName, all, 0f);
 			AssetDatabase.SaveAssets();
@@ -243,7 +242,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return ClipFolder(settings) + "/KAT_" + name + ".anim";
 		}
 
-		// True when the clip animates exactly material._Page<j> for every j in `pairs`, each held at `value`.
 		private static bool ClipMatches(AnimationClip clip, int[] pairs, float value)
 		{
 			EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
@@ -277,11 +275,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 		}
 	}
 
-	// Makes the mipmaps with a Kaiser filter. When you build a texture from script, Unity always makes box-filtered mips, and the
-	// importer's Kaiser option only applies to textures it imports itself, so for these arrays we do it by hand: each mip level is
-	// a 2x downsample with a Kaiser-windowed sinc (6 taps, horizontal then vertical), and the texture is applied with
-	// Apply(false) so Unity doesn't redo them. Emoji pages are filtered premultiplied, so their transparent pixels can't leak
-	// dark edges into the smaller mips.
 	internal static class KatMips
 	{
 		public static bool UseKaiser = true;   // set to false to go back to Unity's own box mips
@@ -306,7 +299,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return Mathf.Sin(px) / px;
 		}
 
-		// Each output pixel sits between input pixels 2x and 2x+1, so the six taps are at -2.5 ... +2.5 pixels from it.
+		// Each output pixel sits between input pixels 2x and 2x+1 so they 2.5 from each other
 		private static float[] BuildWeights()
 		{
 			float[] w = new float[6];
@@ -359,7 +352,9 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return (byte)Mathf.Clamp(Mathf.RoundToInt(v), 0, 255);
 		}
 
-		// Takes level 0 (size x size) and builds every mip down to 1x1. singleChannel: only .r counts (SDF pages). premultiply: for RGBA emoji pages.
+		// Takes level 0 (size x size) and builds every mip down to 1x1
+		// singleChannel: only .r counts (SDF pages)
+		// premultiply: for RGBA emoji pages
 		public static Color32[][] Chain(Color32[] level0, int size, bool singleChannel, bool premultiply)
 		{
 			int levels = 1;
@@ -397,7 +392,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return chain;
 		}
 
-		// Fills a texture (made with a mip chain) with the Kaiser mips.
 		public static void Fill(Texture2D target, Color32[] level0, int size, bool singleChannel, bool premultiply)
 		{
 			Color32[][] chain = Chain(level0, size, singleChannel, premultiply);
@@ -421,12 +415,11 @@ namespace KillFrenzy.AvatarTextTools.Utility
 	public static class KatPagedBuilder
 	{
 		private const string ShaderName = "Unlit/KF_VRChatAvatarTextShaderPaged";
-		// Where the pages get copied to inside the project, so re-builds never need the OS folder panel again.
+		// Where the pages get copied to inside the project, so no need reimport per rebuild
 		private const string SourcePagesFolderName = "SourcePages";
-		// Remembers the last *external* folder (e.g. wherever build_atlas.py -o wrote to), purely so that if the
-		// person does need to browse again (new charset export, etc.) the dialog opens where they left off.
+		// Remembers last external folder used with build_atlas.py -o.
 		private const string LastExternalFolderPrefKey = "KAT_Paged_LastSourceFolder";
-		// The emoji pages build_atlas.py writes: RGBA PNGs, one slice of the emoji array each.
+		// The emoji pages build_atlas.py writes
 		private const string ColorPagePattern = "color_page_*.png";
 		private const string ColorArrayAssetName = "KAT_ColorArray.asset";
 		public const string ColorGlyphsKeyword = "KAT_COLOR_GLYPHS";
@@ -519,7 +512,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 			string[] colorFiles = Directory.GetFiles(folder, ColorPagePattern);
 			Array.Sort(colorFiles, ComparePageFiles);
-			// As far as the wire format goes, emoji pages are ordinary pages: they get the page numbers right after the SDF pages.
 			if (!CheckPageCount(files.Length + colorFiles.Length, ReadMetaPageFormat(folder))) return;
 			int metaColorStart = ReadMetaColorPageStart(folder);
 			if (colorFiles.Length > 0 && metaColorStart != 0 && metaColorStart != files.Length) {
@@ -611,7 +603,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 						". Check that the material uses the shader " + ShaderName + " and has a _ColorArray property.");
 				}
 			} else {
-				// No emoji in this atlas: make sure nothing left over from an earlier build stays on the material.
 				if (material.HasProperty("_ColorArray")) material.SetTexture("_ColorArray", null);
 				material.SetFloat("_ColorPageStart", 255f);
 				material.DisableKeyword(ColorGlyphsKeyword);
@@ -634,9 +625,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				(colorArray != null ? "; " + colorFiles.Length + " emoji pages -> " + colorPath + " (" + colorArray.format + "), emoji pages start at page " + files.Length : ""));
 		}
 
-		// Finds the stock text material that lives in Resources/KAT_Misc. Looking it up by its Resources path (instead of the first
-		// "KAT_Text" search hit, which can be the per-avatar copy in the generated folder) makes sure the arrays are built next to the
-		// material the installer actually loads.
 		private static string FindStockTextMaterialPath()
 		{
 			foreach (string name in new[] { "KAT_Text_Paged", "KAT_Text" }) {
@@ -654,7 +642,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return found.Length > 0 ? AssetDatabase.GUIDToAssetPath(found[0]) : null;
 		}
 
-		// Puts the emoji array on the text material: the texture, the first emoji page number and the keyword.
 		private static void BindColorArray(Material material, Texture2DArray colorArray, int firstColorPage)
 		{
 			if (material == null || colorArray == null || !material.HasProperty("_ColorArray")) return;
@@ -663,11 +650,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			material.EnableKeyword(ColorGlyphsKeyword);
 		}
 
-		// The glyph array is attached when it is built, and so is the emoji array, but a material can still end up without it: it was
-		// rebuilt from an older copy, the arrays were regenerated by hand, or the material asset was reverted by version control while the
-		// generated KAT_ColorArray.asset stayed. This looks for an emoji array in the project and, if the text material has none (or has
-		// lost the keyword / start page), attaches it. It never removes anything, and does nothing when there is no emoji array.
-		// Returns true when it changed the material.
 		public static bool EnsureColorArrayBound(Material textMaterial)
 		{
 			if (textMaterial == null || !textMaterial.HasProperty("_ColorArray")) return false;
@@ -681,7 +663,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				if (colorArray == null) return false;
 			}
 
-			// Emoji pages follow the SDF pages: the start page is what the atlas metadata says, else the depth of the glyph array.
 			int start = ReadMetaColorPageStart(ImportedPagesFolder());
 			if (start <= 0) {
 				Texture2DArray glyphs = textMaterial.HasProperty("_GlyphArray") ? textMaterial.GetTexture("_GlyphArray") as Texture2DArray : null;
@@ -704,7 +685,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 		[Serializable]
 		private class AtlasMeta { public int page_format; public int format; public int color_page_start; public int color_pages; }
 
-		// The first emoji page number that build_atlas.py wrote down (0 if it didn't, or there are no emoji).
+		// First emoji page index from atlas_meta.json (0 = none).
 		private static int ReadMetaColorPageStart(string folder)
 		{
 			string meta = Path.Combine(folder, "atlas_meta.json");
@@ -751,7 +732,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 		{
 			string name = Path.GetFileNameWithoutExtension(file);
 			int number;
-			// "page_07" and "color_page_07" both sort by the number
 			int at = name.LastIndexOf("page_", StringComparison.Ordinal);
 			return at >= 0 && int.TryParse(name.Substring(at + "page_".Length), out number) ? number : int.MaxValue;
 		}
@@ -806,7 +786,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					"Run Tools > KAT > Build Glyph Array > Build Glyph Array + Material (R8) first for the paged text.");
 				return true;
 			}
-			EnsureColorArrayBound(textMaterial);   // the emoji array is attached at build time; this repairs a material that lost it
+			EnsureColorArrayBound(textMaterial);   // the emoji array is attached at build time, this repairs a material that lost it
 			if (settings.InstallKeyboard) KatKeyboardPaging.SyncMaterial(textMaterial);   // an atlas built before the keyboard got live legends still works
 			return ValidateAtlasForSettings(settings, textMaterial);
 		}
@@ -817,10 +797,8 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			Texture2DArray atlas = pagedMaterial ? textMaterial.GetTexture("_GlyphArray") as Texture2DArray : null;
 			if (!pagedMaterial) return true; // not a paged material; nothing to check
 			if (atlas == null) {
-				// The paged material is committed to git but KAT_GlyphArray.asset is generated and isn't, so after a fresh clone or a git clean
-				// the material points at nothing. Installing anyway gives an avatar whose text never shows, with no error, so stop here.
 				string missing = "The paged text material (KAT_Text_Paged) has no glyph array, so no text would ever show. " +
-					"Run Tools > KAT > Build Glyph Array > Build Glyph Array + Material (R8) and pick the atlas folder made by font2atlas.py / build_atlas.py, then install again.";
+					"Run Tools > KAT > Build Glyph Array > Build Glyph Array + Material (R8/BC4) and pick the atlas folder made by font2atlas.py / build_atlas.py, then install again.";
 				Debug.LogError("KAT Paged: " + missing);
 				EditorUtility.DisplayDialog("KAT install stopped", missing, "OK");
 				return false;
@@ -837,8 +815,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				problem = "The imported atlas was built for page format " + metaFormat + " but the installer is set to page format " + settings.PageFormat +
 					". Set the installer's Page format to Auto so it follows the atlas (or rebuild the atlas/charset with the --format you want and build the glyph array again).";
 			}
-			// Emoji were imported with this atlas but the material cannot draw them: every emoji the app sends would come out as a different glyph
-			// (or blank), at the same position. Stop instead of installing an avatar that does that.
+			// Emoji were imported with this atlas but the material cannot draw them
 			string importedFolder = ImportedPagesFolder();
 			int importedColorPages = Directory.Exists(importedFolder) ? Directory.GetFiles(importedFolder, ColorPagePattern).Length : 0;
 			if (problem == null && importedColorPages > 0) {
@@ -881,8 +858,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return array;
 		}
 
-		// Compresses each page to BC4 (1 channel, 0.5 byte/texel) and copies every mip into a BC4 array.
-		// Returns null if this Unity version / platform refuses, so the caller can fall back to R8.
+		// Build BC4 array (0.5 B/px). Returns null on failure so caller falls back to R8.
 		private static Texture2DArray BuildBC4Array(Texture2D[] pages, int size)
 		{
 			try {
@@ -910,7 +886,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 		}
 
-		// Packs the emoji pages as BC7 (RGBA, 1 byte per pixel, sRGB). Returns null if this Unity or platform won't do it, so the
+		// Build BC7 sRGB emoji array (1 B/px). Returns null on failure for RGBA32 fallback.
 		// caller can fall back to uncompressed RGBA32.
 		private static Texture2DArray BuildBC7Array(Texture2D[] pages, int size)
 		{
@@ -1026,8 +1002,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				ExpressionsMenu board = ScriptableObject.CreateInstance<ExpressionsMenu>();
 				board.name = BoardSubMenuAssetName;
 				board.controls = new System.Collections.Generic.List<ExpressionsMenu.Control>();
-				// One int, five toggles with different values, so they act like radio buttons. The first one (value 0) is the reset: it is ticked
-				// while the board is docked, and pressing it sends the board back to the head / chest and hands it back to the KAT Text anchor radial.
 				board.controls.Add(MakeToggle("Reset: Back To Body", settings.ParamBoardMode, KatSettings.BoardModeDock));
 				board.controls.Add(MakeToggle("Hold: Left Hand", settings.ParamBoardMode, KatSettings.BoardModeHoldLeft));
 				board.controls.Add(MakeToggle("Hold: Right Hand", settings.ParamBoardMode, KatSettings.BoardModeHoldRight));
@@ -1049,7 +1023,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				ExpressionsMenu advanced = ScriptableObject.CreateInstance<ExpressionsMenu>();
 				advanced.name = AdvancedSubMenuAssetName;
 				advanced.controls = new System.Collections.Generic.List<ExpressionsMenu.Control>();
-				// Billboard is one int shared by two toggles (1 and 2): ticking one unticks the other, and neither means Auto.
 				advanced.controls.Add(MakeToggle("Billboard: Always", settings.ParamAdvBillboard, 1f));
 				advanced.controls.Add(MakeToggle("Billboard: Never", settings.ParamAdvBillboard, 2f));
 				advanced.controls.Add(MakeToggle("Grow With Distance", settings.ParamAdvGrow, 1f));
@@ -1121,7 +1094,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					assetPath.StartsWith("Assets/" + settings.GeneratedOutputFolderName + "/", StringComparison.Ordinal);
 				if (!ours) continue;
 
-				// The Advanced and Board submenus live inside ours. Note their assets first, because deleting the parent breaks the reference.
 				System.Collections.Generic.List<string> nestedOwned = new System.Collections.Generic.List<string>();
 				if (control.subMenu.controls != null) {
 					foreach (ExpressionsMenu.Control inner in control.subMenu.controls) {

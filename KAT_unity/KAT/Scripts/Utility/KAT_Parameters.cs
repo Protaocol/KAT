@@ -1,6 +1,5 @@
 /*
 Copyright 2023 KillFrenzy / Evan Tran
-Copyright 2026 Protaocol
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the “Software”), to deal
@@ -105,7 +104,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				parameters.Add(Make(settings.ParamStyle, ExpressionParameters.ValueType.Float, 0.5f, true, false));
 
 				if (settings.InstallBoardControls) {
-					// A synced int (8 bits), so everyone sees where the board is held or dropped. Not saved, so it starts docked every time.
+					// Synced 8-bit int, not saved (starts docked).
 					parameters.Add(Make(settings.ParamBoardMode, ExpressionParameters.ValueType.Int, 0f, false, true));
 				}
 

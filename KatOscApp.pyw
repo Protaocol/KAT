@@ -26,8 +26,8 @@ from katosc import KatOsc, KatOscConfig
 
 try:
     import opencc
-    CONVERTER = opencc.OpenCC("t2s")        # traditional -> simplified, only for characters the charset cannot draw
-except Exception:                           # optional: without it text is sent exactly as typed
+    CONVERTER = opencc.OpenCC("t2s") # COMPLETELY OPTIONAL: convert traditional chinese to simplified counterparts
+except Exception:
     CONVERTER = None
     print("KAT: opencc is not installed; traditional characters missing from the charset will show as '?'", file=sys.stderr)
 
@@ -48,7 +48,7 @@ class KatOscApp:
         window.resizable(False, False)
         window.protocol("WM_DELETE_WINDOW", self._close)
 
-        # ---- which charset? --cli path, else the last one used, else ask. Never the current directory.
+        # which charset?
         saved = load_settings()
         args = apply_saved_defaults(args, saved)
         picked = pick_charset(args.charset, getattr(args, "saved_charset", None), self._ask_charset,
@@ -73,7 +73,7 @@ class KatOscApp:
         self._remember()
         self._poll()
 
-    # ------------------------------------------------------------------ construction
+    # construction
 
     def _ask_charset(self):
         return filedialog.askopenfilename(
@@ -100,8 +100,6 @@ class KatOscApp:
         self.gui_text = Text(window, font=("Courier New", 24), width=kat.line_length, height=kat.line_count, border=0,
                              wrap="char", fg="#fff", bg=TEXT_BG, insertbackground="#fff", undo=True)
         self.gui_text.grid(column=0, row=0, padx=10, pady=(10, 2))
-        # <<Modified>> fires after ANY change of the content: typing, IME commit, paste, cut, undo, drag and drop.
-        # (<KeyRelease> misses most of those, and <Key> fires before the character is inserted.)
         self.gui_text.bind("<<Modified>>", self._on_modified)
         self.gui_text.focus_set()
 
@@ -136,11 +134,11 @@ class KatOscApp:
         self._button(bar, "Send", self._send).grid(column=6, row=0, padx=(0, 4))
         self._button(bar, "Clear", self._clear).grid(column=7, row=0)
 
-        hint = Label(window, text="Keep text time: empty = never clear   0 = hide KAT   number = clear after that many seconds",
+        hint = Label(window, text="Keep text time: clear after that many seconds (empty=inf)",
                      border=0, fg=TEXT_DIM, bg=BG, anchor="w")
         hint.grid(column=0, row=3, padx=12, pady=(4, 0), sticky="w")
 
-        # ---- charset row
+        # charset row
         row = Frame(window, bg=BG)
         row.grid(column=0, row=4, padx=10, pady=(6, 0), sticky="we")
         self._label(row, "Charset", width=9, height=2).grid(column=0, row=0)
@@ -149,13 +147,13 @@ class KatOscApp:
         self.charset_label.grid(column=1, row=0, padx=(2, 4), sticky="we")
         self._button(row, "Browse...", self._choose_charset, width=12).grid(column=2, row=0)
 
-        # ---- status
+        # status
         self.status_label = Label(window, text="", border=0, fg=OK_FG, bg=BG, anchor="w", wraplength=600, justify="left")
         self.status_label.grid(column=0, row=5, padx=12, pady=(6, 10), sticky="w")
         self._apply_keep()          # the initial value (from --keep-time or the last session) goes through the same validation
         self._update_widgets()
 
-    # ------------------------------------------------------------------ text box
+    # text box
 
     def _on_modified(self, event=None):
         if self._busy or not self.gui_text.edit_modified():
@@ -191,7 +189,7 @@ class KatOscApp:
         self._update_widgets()
         self.gui_text.focus_set()
 
-    # ------------------------------------------------------------------ settings widgets
+    # settings widgets
 
     def _schedule_keep(self):
         if self._keep_job is not None:
@@ -232,7 +230,7 @@ class KatOscApp:
             self._write_box(update.text, update.cursor)
         self._update_widgets()
 
-    # ------------------------------------------------------------------ periodic
+    # periodic
 
     def _update_widgets(self):
         text = self.gui_text.get("1.0", "end-1c")
@@ -251,7 +249,7 @@ class KatOscApp:
         self._update_widgets()
         self._after_poll = self.window.after(POLL_MS, self._poll)
 
-    # ------------------------------------------------------------------ lifecycle
+    # lifecycle
 
     def run(self):
         self.window.mainloop()
@@ -277,7 +275,7 @@ def main(argv=None):
         app = KatOscApp(args)
     except SystemExit:
         raise
-    except Exception as exc:                # bad charset / option values: show them where a .pyw user will see them
+    except Exception as exc:                # bad charset / option values
         root = Tk()
         root.withdraw()
         messagebox.showerror("KAT OSC configuration error", str(exc))

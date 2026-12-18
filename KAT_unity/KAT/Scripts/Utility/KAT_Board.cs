@@ -1,32 +1,3 @@
-/*
-Board controls for KillFrenzyAvatarText: hold the text board in your hand, drop it in the world, or drop it so it follows you.
-
-I wrote this from scratch for this fork. It isn't based on any other avatar text board project.
-
-How it works
-  A VRChat Parent Constraint (VRCParentConstraint, SDK 3.5 or newer) sits on the "Text" object. While the board is docked the
-  constraint is switched off, so the normal head and chest anchors do exactly what they always did. One synced int,
-  KAT_Board_Mode, drives it from the expression menu:
-
-    0  Dock          constraint off; the board follows the usual anchor
-    1  Hold left     constraint on, pointed at a spot just in front of the left hand
-    2  Hold right    same, for the right hand
-    3  Drop world    constraint on with "Freeze To World", so the board stays right where it was when you let go
-    4  Drop follow   constraint on, pointed at the avatar root, and its offsets get rebaked when it un-freezes, so the board stays
-                     where you let go of it but travels with you. It passes through a short frozen "prep" state first, because
-                     the rebake only happens when the constraint goes from frozen to not frozen.
-
-  Hands: the hand sources are NOT the bones' own targets any more. Each hand gets an anchor object under the avatar root, pulled to a
-  point past the knuckles by a VRCPositionConstraint. The anchor therefore has the hand's position but the avatar root's facing,
-  so the board keeps its heading instead of picking up whatever twist the wrist has (the old hand targets turned with the hand
-  bone, and the board only takes the Y turn of its source). Follow: the follow source floats in front of the chest, so if a
-  constraint rebake ever doesn't happen the board still lands somewhere you can see instead of at your feet.
-
-  I couldn't check the exact VRC constraint API from outside Unity, so the types are found by name (reflection) and the animation
-  property names are looked up with AnimationUtility.GetAnimatableBindings. If your SDK names something differently, the installer
-  tells you what it found instead of failing to compile and taking the whole tool down with it.
-*/
-
 #if UNITY_EDITOR
 
 using System;
@@ -45,7 +16,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 	public class KatBoardClips
 	{
 		public AnimationClip dock, holdLeft, holdRight, world, prep, follow;
-		public AnimationClip worldLeft, worldRight, prepLeft, prepRight, unfreeze;   // see CreateBoardLayer: freezing keeps the weights of the mode it came from
+		public AnimationClip worldLeft, worldRight, prepLeft, prepRight, unfreeze;
 	}
 
 	public static class KatBoard
@@ -55,8 +26,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 		private const string SourceTypeName = "VRC.Dynamics.VRCConstraintSource";
 				private const string TextRelativePath = "KillFrenzyAvatarText/Constraint/Text";
 		private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-		// -------------------------------------------------------------------------------------------- availability
 
 		private static Type FindType(string fullName)
 		{
@@ -73,13 +42,11 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return FindType(ConstraintTypeName);
 		}
 
-		// True if this project's VRChat SDK has VRC constraints (SDK 3.5 or newer, Unity 2022).
+		// True on SDK 3.5+ (Unity 2022) with VRC constraints.
 		public static bool IsAvailable()
 		{
 			return ConstraintType() != null && FindSourceType() != null;
 		}
-
-		// -------------------------------------------------------------------------------------------- reflection helpers
 
 		private static bool SetMember(object target, string name, object value, List<string> missing)
 		{
@@ -117,7 +84,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return field != null ? field.GetValue(target) : null;
 		}
 
-		// Calls a public method with no arguments, if there is one. Returns whether it was there.
 		private static bool InvokeMethod(object target, string name)
 		{
 			MethodInfo method = target.GetType().GetMethod(name, Any, null, Type.EmptyTypes, null);
@@ -140,24 +106,17 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return null;
 		}
 
-		// The docs say ApplyModifiedChanges(); a VRChat bug report talks about ApplyConfigurationChanges(). Whichever of them this SDK has gets called.
+		// Call ApplyModifiedChanges or ApplyConfigurationChanges depending on SDK version.
 		private static void Apply(Component constraint)
 		{
 			bool any = false;
 			foreach (string name in new[] { "ApplyModifiedChanges", "ApplyConfigurationChanges" }) {
 				if (InvokeMethod(constraint, name)) any = true;
 			}
-			if (!any) Debug.Log("KAT board controls: this SDK's constraint has no ApplyModifiedChanges()/ApplyConfigurationChanges(); relying on the serialized data instead.");
+			if (!any) Debug.Log("KAT board controls: this SDK's constraint has no Apply Changes method apparently. Relying on the serialized data instead.");
 			EditorUtility.SetDirty(constraint);
 			PrefabUtility.RecordPrefabInstancePropertyModifications(constraint);
 		}
-
-		// -------------------------------------------------------------------------------------------- constraint sources
-		//
-		// Why this is more than constraint.Sources.Add(...): VRChat's own bug tracker has reports that Add / RemoveAt / SetLength on the
-		// Sources list do nothing in some situations, and that is the same thing that left the Text constraint with 0 sources here.
-		// So the sources are written through SerializedObject first (the same data the inspector edits, which always sticks in the Editor),
-		// the API is only the fallback, and either way the result is READ BACK from the component instead of trusting that Add worked.
 
 		private static IEnumerable<SerializedProperty> Children(SerializedProperty parent)
 		{
@@ -179,7 +138,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return null;
 		}
 
-		// The list is a fixed set of slots (source0, source1, ...) plus a length, or an ordinary serialized array. This copes with both.
 		private static void ReadSlots(SerializedProperty sources, out List<SerializedProperty> slots, out SerializedProperty length)
 		{
 			slots = new List<SerializedProperty>();
@@ -245,7 +203,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 		}
 
-		// The documented way, as a fallback: constraint.Sources.Add(new VRCConstraintSource(transform, weight)).
 		private static bool SetSourcesApi(Component constraint, Transform[] transforms, float[] weights)
 		{
 			try {
@@ -255,7 +212,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				InvokeMethod(list, "Clear");
 
 				MethodInfo add = list.GetType().GetMethod("Add", new Type[] { sourceType });
-				if (add == null) {   // an explicit interface implementation isn't found by name
+				if (add == null) {
 					Type collection = typeof(ICollection<>).MakeGenericType(sourceType);
 					if (collection.IsInstanceOfType(list)) add = collection.GetMethod("Add");
 				}
@@ -272,7 +229,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 					}
 					add.Invoke(list, new object[] { source });
 				}
-				if (list.GetType().IsValueType) SetObjectMember(constraint, "Sources", list);   // a boxed struct is a copy: put it back
+				if (list.GetType().IsValueType) SetObjectMember(constraint, "Sources", list);
 				Apply(constraint);
 				return true;
 			} catch (Exception e) {
@@ -287,7 +244,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return count is int ? (int)count : -1;
 		}
 
-		// What the component really holds right now (a fresh read, not the list object we wrote to). Null if the layout isn't recognised.
 		private static List<Transform> ReadSources(Component constraint)
 		{
 			try {
@@ -324,7 +280,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return list != null && SourceCount(list) == transforms.Length;
 		}
 
-		// Replaces the constraint's sources with these, in this order, and checks that they are really there.
 		private static bool SetSources(Component constraint, Transform[] transforms, float[] weights)
 		{
 			if (SetSourcesSerialized(constraint, transforms, weights)) {
@@ -337,7 +292,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return false;
 		}
 
-		// If it still doesn't work, this is what I need to see (it is only printed on failure).
+		// If it still doesn't work, debug :/
 		private static void DumpSourceDiagnostics(Component constraint)
 		{
 			StringBuilder sb = new StringBuilder();
@@ -378,8 +333,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			Debug.LogError(sb.ToString());
 		}
 
-		// -------------------------------------------------------------------------------------------- scene objects
-
 		private static Transform CreateHandPoint(Transform avatarRoot, Animator animator, HumanBodyBones hand, HumanBodyBones middleFinger, string name)
 		{
 			Transform bone = animator.GetBoneTransform(hand);
@@ -388,8 +341,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			GameObject target = new GameObject(name);
 			target.transform.SetParent(bone, false);
 
-			// A little past the knuckles, so the board floats in front of the fingers. This is done in world space because the bone axes
-			// are different on every rig.
 			Transform finger = animator.GetBoneTransform(middleFinger);
 			Vector3 position = finger != null
 				? bone.position + (finger.position - bone.position) * 1.8f
@@ -398,9 +349,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return target.transform;
 		}
 
-		// An object under the avatar root that sits on the hand point. It is moved there by a position constraint and never rotates by
-		// itself, so it keeps the root's facing. Faces the same way as the docked board (the Constraint object is turned 180 degrees
-		// about Y). If this SDK has no VRCPositionConstraint, the point itself is used, which is how it used to work.
 		private static Transform CreateHandAnchor(Transform container, Transform avatarRoot, Transform point, string name)
 		{
 			Type positionType = FindType(PositionConstraintTypeName);
@@ -430,14 +378,13 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 			SetMember(pc, "IsActive", true, missing);
 			Apply(pc);
-			if (!InvokeMethod(pc, "ZeroConstraint")) SetMember(pc, "Locked", true, null);   // activates and locks it with zero offsets, once the source is in
+			if (!InvokeMethod(pc, "ZeroConstraint")) SetMember(pc, "Locked", true, null);
 			Apply(pc);
 			if (missing.Count > 0) Debug.LogWarning("KAT board controls: these VRC position constraint members were not found: " + string.Join(", ", missing));
 			EditorUtility.SetDirty(pc);
 			return anchor.transform;
 		}
 
-		// Checks the avatar before anything is installed, so we can say no up front instead of leaving a Board menu behind that does nothing.
 		public static bool CanInstall(Transform avatarRoot, out string reason)
 		{
 			reason = null;
@@ -457,8 +404,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return true;
 		}
 
-		// Reflection can throw in ways I can't predict from here (an SDK that names things differently, say). If it does, the install carries on
-		// without the board instead of dying halfway through.
 		public static bool InstallConstraint(Transform avatarRoot, Transform text, KatSettings settings)
 		{
 			try {
@@ -492,15 +437,13 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				Debug.LogWarning("KAT board controls: couldn't find both hand bones.");
 				return false;
 			}
-			// The anchors and the follow target go in one container under KillFrenzyAvatarText, not on the avatar root. It sits next to the Constraint object,
-			// so it has the same parent (the avatar root's pose) and goes away with the text.
+			
 			Transform katRoot = text.parent != null && text.parent.parent != null ? text.parent.parent : avatarRoot;
 			GameObject container = new GameObject(settings.BoardTargetsName);
 			container.transform.SetParent(katRoot, false);
 			Transform left = CreateHandAnchor(container.transform, avatarRoot, leftPoint, settings.BoardHandLeftName);
 			Transform right = CreateHandAnchor(container.transform, avatarRoot, rightPoint, settings.BoardHandRightName);
 
-			// In front of the chest, not at the feet: if a constraint rebake ever doesn't happen, this is where the board lands.
 			Transform chest = animator.GetBoneTransform(HumanBodyBones.UpperChest) ?? animator.GetBoneTransform(HumanBodyBones.Chest) ??
 				animator.GetBoneTransform(HumanBodyBones.Spine) ?? animator.GetBoneTransform(HumanBodyBones.Head);
 			float height = chest != null ? Mathf.Max(0.3f, chest.position.y - avatarRoot.position.y) : 1.0f;
@@ -509,13 +452,11 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			follow.transform.position = avatarRoot.position + Vector3.up * height + avatarRoot.forward * (0.3f * height);
 			follow.transform.rotation = Quaternion.LookRotation(-avatarRoot.forward, Vector3.up);
 
-			// Remember where the Text object sits in the docked board right now. Zeroing/locking a constraint can move its target in the Editor,
-			// and the Dock animation also puts the board back to exactly this pose.
 			Vector3 restPosition = text.localPosition;
 			Quaternion restRotation = text.localRotation;
 
 			Component constraint = text.gameObject.GetComponent(constraintType);
-			if (constraint != null) GameObject.DestroyImmediate(constraint);   // start clean, so an old install can't leave stale sources behind
+			if (constraint != null) GameObject.DestroyImmediate(constraint);   // start clean
 			constraint = text.gameObject.AddComponent(constraintType);
 
 			List<string> missing = new List<string>();
@@ -527,12 +468,12 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			SetMember(constraint, "AffectsPositionX", true, null);
 			SetMember(constraint, "AffectsPositionY", true, null);
 			SetMember(constraint, "AffectsPositionZ", true, null);
-			SetMember(constraint, "AffectsRotationX", false, null);              // like the docked board: stays upright, only turns about Y
+			SetMember(constraint, "AffectsRotationX", false, null);
 			SetMember(constraint, "AffectsRotationY", true, null);
 			SetMember(constraint, "AffectsRotationZ", false, null);
-			SetMember(constraint, "IsActive", false, missing);                   // starts docked, until the menu says otherwise
+			SetMember(constraint, "IsActive", false, missing);
 
-			// The order matters, because the animator clips refer to the sources by number (0 left hand, 1 right hand, 2 follow)
+			// Order matters: clips index sources as 0=left hand, 1=right hand, 2=follow.
 			bool sources = SetSources(constraint, new Transform[] { left, right, follow.transform }, new float[] { 0f, 0f, 0f });
 			if (!sources) {
 				Debug.LogWarning("KAT board controls: couldn't add the constraint sources (this SDK's VRCConstraintSource doesn't look the way I expected).");
@@ -541,13 +482,13 @@ namespace KillFrenzy.AvatarTextTools.Utility
 				return false;
 			}
 			Apply(constraint);
-			if (!InvokeMethod(constraint, "ZeroConstraint")) SetMember(constraint, "Locked", true, null);   // locks it with zero offsets, so the board sits right on its target
-			SetMember(constraint, "IsActive", false, null);                      // ZeroConstraint activates it; the board starts docked
+			if (!InvokeMethod(constraint, "ZeroConstraint")) SetMember(constraint, "Locked", true, null);
+			SetMember(constraint, "IsActive", false, null);
 			Apply(constraint);
-			text.localPosition = restPosition;                                    // undo anything the zeroing did to the board in the Editor
+			text.localPosition = restPosition;
 			text.localRotation = restRotation;
 			if (!VerifySources(constraint, new Transform[] { left, right, follow.transform })) {
-				Debug.LogError("KAT board controls: the constraint was created but its sources did not stick (see Check Board Controls).");
+				Debug.LogError("KAT board controls: the constraint was created but its sources did not stick.");
 				DumpSourceDiagnostics(constraint);
 			}
 			Debug.Log("KAT board controls: " + Describe(constraint));
@@ -573,10 +514,8 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 		}
 
-		// -------------------------------------------------------------------------------------------- self check
+		// debug use
 
-		// One line saying what the constraint on the Text object looks like, so a board that doesn't move can be told apart from one whose
-		// sources never made it in.
 		public static string Describe(Component constraint)
 		{
 			StringBuilder sb = new StringBuilder();
@@ -607,20 +546,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			}
 			return sb.ToString();
 		}
-
-		public static void CheckSelected()
-		{
-			Transform t = Selection.activeTransform;
-			while (t != null && t.Find(TextRelativePath) == null) t = t.parent;
-			if (t == null) { Debug.LogWarning("KAT board check: select the avatar (or anything inside it) first."); return; }
-			Transform text = t.Find(TextRelativePath);
-			Type constraintType = ConstraintType();
-			Component constraint = constraintType != null ? text.GetComponent(constraintType) : null;
-			if (constraint == null) { Debug.LogWarning("KAT board check: there is no VRC constraint on " + text.name + ", so board controls aren't installed on this avatar."); return; }
-			Debug.Log("KAT board check (" + t.name + "): " + Describe(constraint));
-		}
-
-		// -------------------------------------------------------------------------------------------- animation clips
 
 		private sealed class Bindings
 		{
@@ -677,10 +602,6 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return clip;
 		}
 
-		// An inactive VRC constraint leaves its target wherever it last put it. After "drop in world" that is far from the avatar, and
-		// the board used to stay there when you went back to the dock. So the Dock clip also writes the Text object's docked local pose.
-		// Only the Dock clip has these curves. The layer's states all have write defaults off (KatAnimator.CreateState), so no other state
-		// touches the Text transform, and the constraint is what moves it in the other modes.
 		private static void AddRestPose(AnimationClip clip, Transform avatarRoot, Transform text, float length)
 		{
 			string path = AnimationUtility.CalculateTransformPath(text, avatarRoot);
@@ -694,7 +615,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			EditorUtility.SetDirty(clip);
 		}
 
-		// Every clip sets every property, so it comes out the same with write defaults on or off, whatever state came before.
+		// Every clip sets every property
 		public static KatBoardClips BuildClips(Transform avatarRoot, KatSettings settings)
 		{
 			Transform text = avatarRoot.Find(TextRelativePath);
@@ -716,15 +637,10 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			clips.world = Make(settings, "BoardWorld", one, b, true, true, 0f, 0f, 1f);
 			clips.prep = Make(settings, "BoardFollowPrep", 0.25f, b, true, true, 0f, 0f, 1f);    // frozen for a moment, then it moves on to Follow
 			clips.follow = Make(settings, "BoardFollow", one, b, true, false, 0f, 0f, 1f);
-			// Freezing from a hand must keep that hand's weight. Freeze To World holds whatever pose the constraint solves to in the frame it
-			// turns on, and the old clips changed the weights in that same frame, so the board was frozen at the follow source instead of at the hand.
 			clips.worldLeft = Make(settings, "BoardWorldLeft", one, b, true, true, 1f, 0f, 0f);
 			clips.worldRight = Make(settings, "BoardWorldRight", one, b, true, true, 0f, 1f, 0f);
 			clips.prepLeft = Make(settings, "BoardFollowPrepLeft", 0.25f, b, true, true, 1f, 0f, 0f);
 			clips.prepRight = Make(settings, "BoardFollowPrepRight", 0.25f, b, true, true, 0f, 1f, 0f);
-			// Leaving a frozen state: the constraint rebakes offsets when it un-freezes, into whichever sources have weight at that moment. Doing that
-			// with a hand weighted left the hand with an offset, so the board stayed put instead of going to the hand. Un-freeze here, with only the
-			// follow source weighted (it rebakes again whenever Follow is entered), and only then move on.
 			clips.unfreeze = Make(settings, "BoardUnfreeze", one, b, true, false, 0f, 0f, 1f);
 			AssetDatabase.SaveAssets();
 			return clips;

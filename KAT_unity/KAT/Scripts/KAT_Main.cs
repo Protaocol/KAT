@@ -1,6 +1,5 @@
 /*
 Copyright 2023 KillFrenzy / Evan Tran
-Copyright 2026 Protaocol
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the “Software”), to deal
@@ -63,8 +62,8 @@ namespace KillFrenzy.AvatarTextTools
 		[SerializeField] private int pageFormatChoice = 0; // 0 = Auto (follow the built glyph atlas), 1 = format 2, 2 = format 3
 		[SerializeField] private int writeDefaultsMode = 0; // 0 = Auto, 1 = On, 2 = Off
 		[SerializeField] private int slotCount = 128;
-		[SerializeField] private bool installBoardControls = false; // hold the board in a hand, drop it in the world, or drop it and let it follow you (needs VRC constraints, SDK 3.5+)
-		[SerializeField] private bool installAdvancedMenu = false; // adds an "Advanced" submenu of material tweaks inside "KAT Text" (the KAT Text menu itself is always installed)
+		[SerializeField] private bool installBoardControls = false; // move the board around n stuff, synced (needs VRC constraints, SDK 3.5+)
+		[SerializeField] private bool installAdvancedMenu = false; // adds an "Advanced" submenu of material tweaks (local)
 		[SerializeField] private TextAsset configFile = null; // optional KAT_Config.txt, see KAT_Config.example.txt
 
 		[SerializeField] private int tab = 0;
@@ -400,7 +399,7 @@ namespace KillFrenzy.AvatarTextTools
 			atlasChecked = true;
 		}
 
-		// The page format actually used. Auto follows the built glyph atlas (its atlas_meta.json, or its page count)
+		// Resolved page format (Auto reads atlas_meta.json or page count).
 		// Falls back to format 2 when there is no atlas yet.
 		private int ResolvePageFormat()
 		{
@@ -520,10 +519,9 @@ namespace KillFrenzy.AvatarTextTools
 			EditorGUILayout.Space();
 
 			EditorGUILayout.LabelField(new GUIContent("Page format",
-				"How each slot's glyph page travels to the shader. Auto (default) uses atlas_meta.json in your atlas folder, or its page count. " +
+				"How each slot's glyph page travels to the shader. Auto (default) tries to detect via atlas_meta.json in your atlas folder. " +
 				"2: two pages packed into each synced float, up to 15 pages (14 wide pages), half as many page floats. " +
-				"3: one page per synced float, up to 254 pages (253 wide pages) for very large charsets; costs more synced bits, animator layers and clips. " +
-				"The OSC app needs no setting: it reads the format off the avatar."));
+				"3: one page per synced float, up to 254 pages (253 wide pages) for very large charsets; costs more synced bits, animator layers and clips."));
 			pageFormatChoice = EditorGUILayout.Popup(Mathf.Clamp(pageFormatChoice, 0, PageFormatChoices.Length - 1), PageFormatChoices);
 			int resolvedFormat = ResolvePageFormat();
 			if (pageFormatChoice == 0) {
@@ -536,15 +534,15 @@ namespace KillFrenzy.AvatarTextTools
 			EditorGUILayout.Space();
 			EditorGUILayout.LabelField(new GUIContent("Write Defaults (WD)",
 				"Auto (default): Detects WD-On vs WD-Off from non-KAT layers on the selected avatar's FX controller.\n" +
-				"On: Force WD-On (the text AND the in-game keyboard are built in their WD-On form).\n" +
-				"Off: Force WD-Off.\nIf WD-Off is installed on a WD-On avatar, text will disappear."));
+				"On: Force WD-On (might cause a small lag on load).\n" +
+				"Off: Force WD-Off.\nIf WD-Off is installed on a WD-On avatar, text will disappear and break."));
 			writeDefaultsMode = EditorGUILayout.Popup(Mathf.Clamp(writeDefaultsMode, 0, WriteDefaultsChoices.Length - 1), WriteDefaultsChoices);
 			bool resolvedWdOn = ResolveWriteDefaultsOn(out AnimatorController wdController, out int wdOnCount, out int wdOffCount);
 			if (writeDefaultsMode == 0) {
 				if (wdController == null) {
-					EditorGUILayout.HelpBox("Auto: No FX Animator Controller found yet — defaulting to WD-Off.", MessageType.None);
+					EditorGUILayout.HelpBox("Auto: No FX Animator Controller found yet, defaulting to WD-Off.", MessageType.None);
 				} else if (wdOnCount == 0 && wdOffCount == 0) {
-					EditorGUILayout.HelpBox("Auto: No non-KAT states found in '" + wdController.name + "' — defaulting to WD-Off.", MessageType.None);
+					EditorGUILayout.HelpBox("Auto: No non-KAT states found in '" + wdController.name + "', defaulting to WD-Off.", MessageType.None);
 				} else if (resolvedWdOn) {
 					EditorGUILayout.HelpBox("Auto: Detected WD-On from '" + wdController.name + "' (" + wdOnCount + " WD-On, " + wdOffCount + " WD-Off non-KAT states).", MessageType.None);
 				} else {
@@ -567,16 +565,16 @@ namespace KillFrenzy.AvatarTextTools
 				EditorGUILayout.Space();
 				installAdvancedMenu = EditorGUILayout.Toggle(
 					new GUIContent("Install advanced menu",
-						"Adds an \"Advanced\" submenu inside the \"KAT Text\" menu (which is always installed: anchor, text style, roll speed). " +
+						"Adds an \"Advanced\" submenu inside the \"KAT Text\" menu. " +
 						"Advanced has finer toggles for the text material: billboard always/never (_FaceViewer override), grow with distance, box, shrink box to text, bold text, board size radial. " +
-						"All are local-only parameters (no synced bits): 1 int + 4 bool + 1 float expression parameters and 6 small animator layers."),
+						"All are local-only parameters (no synced bits), so others wont see these changes"),
 					installAdvancedMenu);
 
 				bool boardAvailable = KatBoard.IsAvailable();
 				EditorGUI.BeginDisabledGroup(!boardAvailable);
 				installBoardControls = EditorGUILayout.Toggle(
 					new GUIContent("Install board controls (hold / drop)",
-						"Adds a \"Board\" submenu inside \"KAT Text\": hold the board in the left or right hand, drop it in the world, or drop it so it follows you. " +
+						"Adds a \"Board\" submenu inside \"KAT Text\", lets you hold the board, drop it in world, and etc." +
 						"Uses a VRC Parent Constraint on the text (SDK 3.5+, Freeze To World). Costs one synced int (8 bits), 1 expression parameter and 1 animator layer. " +
 						"Requires a humanoid avatar. Experimental: check it in-game."),
 					installBoardControls && boardAvailable);
@@ -587,7 +585,7 @@ namespace KillFrenzy.AvatarTextTools
 
 				if (installKeyboard != 0) {
 					EditorGUILayout.HelpBox(
-						"The in-game keyboard adds 1 synced bit and 103 animator-only floats." + (resolvedWdOn ? " With WD-On active its main layer is installed with write-defaults-safe clips." : ""),
+						"The in-game keyboard adds 1 synced bit and 103 animator-only floats.",
 						MessageType.Warning);
 				}
 

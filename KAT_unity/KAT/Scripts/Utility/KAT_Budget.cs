@@ -59,7 +59,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 			return b;
 		}
 
-		// Non-blocking warnings for the selected options. atlasDepth = page count of the imported atlas, or -1 when unknown.
+		// Non-blocking option warnings. atlasDepth = -1 when unknown.
 		public static System.Collections.Generic.List<string> Warnings(KatSettings s, int atlasDepth = -1)
 		{
 			System.Collections.Generic.List<string> warnings = new System.Collections.Generic.List<string>();
@@ -105,7 +105,7 @@ namespace KillFrenzy.AvatarTextTools.Utility
 		}
 
 		#if VRC_SDK_VRCSDK3
-			// Existing avatar usage (KAT's own entries excluded) plus what this install would add.
+			// Existing avatar bits (excluding KAT) + new install.
 			public static string DescribeAgainst(ExpressionParameters existing, KatSettings s)
 			{
 				if (existing == null || existing.parameters == null) return "No expression parameters asset selected.";

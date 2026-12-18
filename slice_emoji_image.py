@@ -1,30 +1,8 @@
 #!/usr/bin/env python3
-"""
-Cuts a big picture into KAT emoji blocks, so that typed on the board it shows up as the original picture.
+"""Slice an image into a grid of KAT emoji blocks compensating for board slot aspect and cell padding.
 
+Usage:
     python slice_emoji_image.py abc.png
-    -> abc/abc01.png, abc/abc02.png, ... (left to right, top to bottom)
-
-Type them into the board as   :abc01::abc02::abc03:  <newline>  :abc04::abc05::abc06:  ...   (one line per row of blocks).
-
-How the board shows an emoji (this is what the script compensates for):
-
-  * An emoji takes two slots in a row. A slot is quad_width / row_length wide and quad_height / rows tall, so with the default
-    32 x 4 grid on a 3:1 quad one emoji is 0.75 : 1 (width : height) on the board, not square.
-  * build_atlas.py puts the picture into a SQUARE cell, keeping its proportions, scaled to the cell minus a transparent margin of
-    `pad` pixels on every side (default cell // 16), and the shader then stretches the whole cell over those two slots.
-  * So the margin is a no-show zone: whatever part of a block falls into it is never visible, and a picture that is not square
-    gets squashed by the stretch.
-
-So for each block of the picture (4 rows, N columns, each block the shape of one emoji on the board) this script
-  1. cuts away the strip that lands in the margin (pad / cell of the block on every side), and
-  2. stretches what is left to a square, which build_atlas.py then fills into the cell without changing its proportions.
-Put back by the board, every pixel lands where it was in the original and the proportions are right.
-
-N depends on the picture: N = round(rows * picture_aspect / emoji_aspect). If the picture does not fit that exactly, --fit
-decides what happens (default: transparent margins, nothing is lost).
-
-Needs Pillow only (numpy is used for --preview).
 """
 
 import argparse
@@ -140,7 +118,7 @@ for r in range(rows):
     print("   " + "".join(f":{stem}{r * cols + c + 1:0{digits}d}:" for c in range(cols)))
 
 if args.preview:
-    # What the board shows: each block is fitted into a square cell exactly like build_atlas.fit_cell_rgba (proportions kept, scaled
+    # Fit each block into a square cell the same way build_atlas.fit_cell_rgba does
     # to cell - 2*pad, centred), then the cell is stretched over the emoji's two slots.
     box_px = args.cell - 2 * pad_px
     scale_h = 8                              # preview pixels per cell pixel (vertical); horizontal follows the emoji's shape
